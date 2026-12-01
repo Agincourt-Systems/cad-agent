@@ -168,7 +168,11 @@ checks:
 """,
         encoding="utf-8",
     )
-    _stdout_json(_run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", "align.yaml"))
+    # The holes are parallel but not coaxial, so the check fails and
+    # `cadx evaluate` exits 1 (ADR 0061); the point here is that it measured.
+    evaluated = _run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", "align.yaml")
+    assert evaluated.returncode == 1, evaluated.stderr
+    assert json.loads(evaluated.stdout)["status"] == "fail"
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     [record] = [check for check in checks["checks"] if check["id"] == "starter_alignment"]
 
