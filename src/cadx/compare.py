@@ -61,7 +61,7 @@ def _feature_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _vector_delta(left: list[float], right: list[float]) -> list[float]:
     """Subtract two equal-length numeric vectors without adding numpy."""
 
-    return [right_value - left_value for left_value, right_value in zip(left, right)]
+    return [right_value - left_value for left_value, right_value in zip(left, right, strict=False)]
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -73,7 +73,7 @@ def _same(left: Any, right: Any) -> bool:
     if isinstance(left, (int, float)) and isinstance(right, (int, float)):
         return isclose(left, right, rel_tol=TOLERANCE["relative"], abs_tol=TOLERANCE["absolute"])
     if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(_same(a, b) for a, b in zip(left, right))
+        return len(left) == len(right) and all(_same(a, b) for a, b in zip(left, right, strict=True))
     if isinstance(left, dict) and isinstance(right, dict):
         return left.keys() == right.keys() and all(_same(left[key], right[key]) for key in left)
     return left == right
@@ -86,7 +86,7 @@ def _metric(obj: dict[str, Any], name: str) -> Any:
         bbox = obj.get("bbox") or {}
         if "min" not in bbox or "max" not in bbox:
             return None
-        return [(low + high) / 2.0 for low, high in zip(bbox["min"], bbox["max"])]
+        return [(low + high) / 2.0 for low, high in zip(bbox["min"], bbox["max"], strict=False)]
     section, key = name.split(".", 1)
     return (obj.get(section) or {}).get(key)
 

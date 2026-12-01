@@ -214,7 +214,7 @@ def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
         return [
             parent_value + target_value - anchor_value + pose_value
             for parent_value, target_value, anchor_value, pose_value in zip(
-                parent_position, target_position, anchor_position, pose_offset
+                parent_position, target_position, anchor_position, pose_offset, strict=False
             )
         ]
     placement = _location_from(target)
@@ -291,14 +291,14 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
         parent_position = placement_position(parent.get("placement")) or [0.0, 0.0, 0.0]
         origin_position = [
             parent_value + target_value - anchor_value
-            for parent_value, target_value, anchor_value in zip(parent_position, target_position, anchor_position)
+            for parent_value, target_value, anchor_value in zip(parent_position, target_position, anchor_position, strict=False)
         ]
         export["origin"] = {"position": origin_position, "orientation": [0.0, 0.0, 0.0]}
         # ADR 0048 (D-018): parent-relative origin. The parent placement is a
         # pure translation here, so ``parent⁻¹ · origin_world`` is just
         # ``origin_world − parent_position`` (which equals ``target − anchor``).
         origin_in_parent = [
-            origin_value - parent_value for origin_value, parent_value in zip(origin_position, parent_position)
+            origin_value - parent_value for origin_value, parent_value in zip(origin_position, parent_position, strict=False)
         ]
         export["origin_in_parent"] = {"position": origin_in_parent, "orientation": [0.0, 0.0, 0.0]}
         if kind in _KINEMATIC_KINDS:
@@ -312,7 +312,7 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
             # mates are rigid/prismatic only, so there is no rotation to apply.
             joint_origin_zero = [
                 parent_value + target_value
-                for parent_value, target_value in zip(parent_position, target_position)
+                for parent_value, target_value in zip(parent_position, target_position, strict=False)
             ]
             export["joint_world_zero"] = {"origin": joint_origin_zero, "axis": [0.0, 0.0, 1.0]}
             export["joint_world"] = {

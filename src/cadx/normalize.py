@@ -28,7 +28,7 @@ def _normalize_bbox(raw: Any) -> dict[str, list[float]]:
         bbox = {"min": vector_from(min_value), "max": vector_from(max_value)}
 
     if "size" not in bbox and "min" in bbox and "max" in bbox:
-        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"])]
+        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"], strict=False)]
     return bbox
 
 
@@ -61,9 +61,9 @@ def _translate_bbox(bbox: dict[str, list[float]], position: list[float]) -> dict
 
     shifted = dict(bbox)
     if "min" in bbox and "max" in bbox:
-        shifted["min"] = [value + offset for value, offset in zip(bbox["min"], position)]
-        shifted["max"] = [value + offset for value, offset in zip(bbox["max"], position)]
-        shifted["size"] = [high - low for low, high in zip(shifted["min"], shifted["max"])]
+        shifted["min"] = [value + offset for value, offset in zip(bbox["min"], position, strict=False)]
+        shifted["max"] = [value + offset for value, offset in zip(bbox["max"], position, strict=False)]
+        shifted["size"] = [high - low for low, high in zip(shifted["min"], shifted["max"], strict=False)]
     return shifted
 
 

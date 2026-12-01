@@ -8,7 +8,6 @@ package, which is an optional dependency imported lazily.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -20,7 +19,7 @@ class AlreadyPublishedError(RuntimeError):
     """A succeeded cadx run with this external_ref already exists."""
 
 
-def _api_error_type() -> type:
+def _api_error_type() -> type[BaseException]:
     """The apexmesh ApiError class, or a never-raised placeholder.
 
     Indirection keeps build_plan/execute_plan importable (and testable)

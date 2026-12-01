@@ -11,7 +11,7 @@ import difflib
 import re
 from pathlib import Path
 from math import acos, atan2, degrees, sqrt
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -176,6 +176,7 @@ def _check_scalar_target(spatial: dict[str, Any], check: dict[str, Any]) -> dict
     scalar, error = _scalar_or_error(observed, check)
     if error is not None:
         return error
+    assert scalar is not None  # _scalar_or_error returns exactly one of (value, error)
     expected = _numeric_expectation(check)
     tolerance = check.get("tolerance", 0)
     passed = _numeric_status(scalar, check)
@@ -388,7 +389,7 @@ def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> 
 
     selected = _select_features(spatial, _feature_selector(check))
     property_name = check["property"]
-    observed = [feature.get(property_name) for feature in selected]
+    observed: list[Any] = [feature.get(property_name) for feature in selected]
     tolerance = check.get("tolerance", 0)
     result = {
         "id": check["id"],
@@ -402,7 +403,7 @@ def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> 
     # check fails with the offending feature named rather than crashing the
     # whole evaluation on float(None).
     values: list[float] = []
-    for feature, value in zip(selected, observed):
+    for feature, value in zip(selected, observed, strict=True):
         try:
             values.append(float(value))
         except (TypeError, ValueError):
@@ -467,11 +468,11 @@ def _axis_alignment(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> tup
     axis_a = _unit_vector([float(c) for c in feature_a["axis"]])
     axis_b = _unit_vector([float(c) for c in feature_b["axis"]])
 
-    dot = min(1.0, max(-1.0, abs(sum(a * b for a, b in zip(axis_a, axis_b)))))
+    dot = min(1.0, max(-1.0, abs(sum(a * b for a, b in zip(axis_a, axis_b, strict=False)))))
     angle = degrees(acos(dot))
 
-    between = [b - a for a, b in zip(center_a, center_b)]
-    along = sum(component * axis for component, axis in zip(between, axis_a))
+    between = [b - a for a, b in zip(center_a, center_b, strict=False)]
+    along = sum(component * axis for component, axis in zip(between, axis_a, strict=False))
     perpendicular_squared = sum(component * component for component in between) - along * along
     offset = sqrt(max(perpendicular_squared, 0.0))
     return offset, angle
@@ -622,6 +623,9 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
             "overlaps": [],
             "tolerance": tolerance,
         }
+    # Not None once error is None, except for a spatial.json whose "objects" is
+    # null, which fails below exactly as before this annotation.
+    selected = cast(list[dict[str, Any]], selected)
     fallback_reason = None
     try:
         step_index = _step_export_index(run_dir)
@@ -730,6 +734,7 @@ def _check_center_of_mass(spatial: dict[str, Any], check: dict[str, Any]) -> dic
     tolerance = check.get("tolerance", 0)
     if error is not None:
         return {"id": check["id"], "type": "center_of_mass", "status": "fail", "error": error, "tolerance": tolerance}
+    assert observed is not None  # _resolve_center_of_mass returns exactly one of (value, error)
 
     if "region" in check:
         region = check["region"]
@@ -825,6 +830,7 @@ def _check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     observed_com, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     if error is not None:
         return {"id": check["id"], "type": "stability", "status": "fail", "error": error}
+    assert observed_com is not None  # _resolve_center_of_mass returns exactly one of (value, error)
 
     point = [observed_com[0], observed_com[1]]
     hull = _convex_hull(check["support"])
@@ -1133,7 +1139,7 @@ def _resolve_point(spatial: dict[str, Any], spec: Any) -> tuple[list[float] | No
             bbox = obj.get("bbox")
             if not bbox or "min" not in bbox or "max" not in bbox:
                 return None, f"object {parts[1]!r} has no bbox for center"
-            return [(low + high) / 2 for low, high in zip(bbox["min"], bbox["max"])], None
+            return [(low + high) / 2 for low, high in zip(bbox["min"], bbox["max"], strict=False)], None
         try:
             value = _resolve_dimension(spatial, spec)
         except (KeyError, ValueError, IndexError, TypeError) as exc:
@@ -1216,7 +1222,7 @@ def _point_in_cone(
     """
 
     vector = [point[axis] - apex[axis] for axis in range(3)]
-    along = sum(component * unit for component, unit in zip(vector, axis_unit))
+    along = sum(component * unit for component, unit in zip(vector, axis_unit, strict=False))
     if along <= 0:
         return False, True, None
     length = sqrt(sum(component * component for component in vector))
@@ -1249,6 +1255,7 @@ def _view_cone_target_points(
     point, error = _resolve_point(spatial, target)
     if error is not None:
         return None, error
+    assert point is not None  # _resolve_point returns exactly one of (value, error)
     return [point], None
 
 
@@ -1287,6 +1294,7 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     apex, error = _resolve_point(spatial, check["apex"])
     if error is not None:
         return _view_cone_error(check, f"could not resolve apex: {error}")
+    assert apex is not None  # _resolve_point returns exactly one of (value, error)
 
     # --- Resolve occluder bounding boxes (optional). ------------------------
     occluders: list[tuple[list[float], list[float]]] = []
@@ -1312,6 +1320,7 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
         points, error = _view_cone_target_points(spatial, target)
         if error is not None:
             return _view_cone_error(check, error)
+        assert points is not None  # _view_cone_target_points returns exactly one of (value, error)
 
         worst_angle: float | None = None
         worst_point: list[float] | None = None

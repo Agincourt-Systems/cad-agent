@@ -8,6 +8,7 @@ record, not a run failure. Split out of ``runner.py`` by ADR 0067.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -45,11 +46,12 @@ def export_build123d_object(entry: dict[str, Any], run_dir: Path) -> tuple[list[
     # no unit parameter because STL is a unitless format, so its record carries
     # ``units: "mm"`` to document the modeling unit without claiming the file
     # itself encodes one.
-    for extension, exporter, kwargs in [
+    formats: list[tuple[str, Callable[..., Any], dict[str, Any]]] = [
         ("step", export_step, {"unit": Unit.MM}),
         ("stl", export_stl, {}),
         ("glb", export_gltf, {"binary": True, "unit": Unit.MM}),
-    ]:
+    ]
+    for extension, exporter, kwargs in formats:
         target = run_dir / f"{label}.{extension}"
         try:
             exporter(obj, target, **kwargs)
@@ -118,11 +120,12 @@ def export_assembly(
 
     exports: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
-    for extension, exporter, kwargs in [
+    formats: list[tuple[str, Callable[..., Any], dict[str, Any]]] = [
         ("step", export_step, {"unit": Unit.MM}),
         ("stl", export_stl, {}),
         ("glb", export_gltf, {"binary": True, "unit": Unit.MM}),
-    ]:
+    ]
+    for extension, exporter, kwargs in formats:
         target = run_dir / f"assembly.{extension}"
         try:
             exporter(combined, target, **kwargs)

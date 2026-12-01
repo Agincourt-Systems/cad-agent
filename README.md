@@ -36,23 +36,23 @@ stable.
 - The `kernel` marker (ADR 0068) marks every test that needs the CAD kernel
   (build123d/OCP), in-process or through a `cadx` run of a design. Mark a new
   test `@pytest.mark.kernel` (or the file with `pytestmark`) when it does.
-- Fast suite (gate for each logical unit of work):
-  `python3 -m pytest -m "not kernel" --block-kernel`. 510 tests, 42 s on
-  fjord at load average 3 (other agents running). `--block-kernel` makes
-  build123d and OCP unimportable in the test process and every subprocess it
-  spawns, so an unmarked kernel test fails instead of passing or skipping.
-  Kernel-marked files that cannot import show as skips. Without the flag the
-  same 510 tests take about 6 minutes, because every `cadx` subprocess then
-  imports build123d (about 2 s) even for a synthetic design.
+- Each logical unit of work is gated by three checks, all of which must
+  pass: the fast suite, `ruff check src tests`, and `python3 -m mypy`.
+- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 512 tests,
+  38 s on fjord at load average 1 to 2 (other agents running).
+  `--block-kernel` makes build123d and OCP unimportable in the test process
+  and every subprocess it spawns, so an unmarked kernel test fails instead of
+  passing or skipping. Kernel-marked files that cannot import show as skips.
+  Without the flag the same tests take about 6 minutes, because every `cadx`
+  subprocess then imports build123d (about 2 s) even for a synthetic design.
 - Extended suite (gate before merge, and before a commit that changes kernel
-  behavior): `python3 -m pytest`. 856 tests (510 fast + 346 `kernel`),
-  12.5 minutes on fjord at load average 2.5 to 3 (other agents running).
-- Lint: `ruff check src tests`. Defect rules only (pyflakes, bugbear, and
-  the pycodestyle import/statement/syntax/escape classes); no formatter and
-  no import sorting. `tests/` is clean; `src/` findings are fixed in a
-  follow-up to ADR 0068.
-- Types: `python3 -m mypy` (checks `src/cadx`; configuration in
-  `pyproject.toml`). Not yet clean; see ADR 0068.
+  behavior): `python3 -m pytest`. 858 tests (512 fast + 346 `kernel`),
+  11.5 minutes on fjord at load average 1 to 1.8 (other agents running).
+- Lint: `ruff check src tests` (clean). Defect rules only (pyflakes, bugbear,
+  and the pycodestyle import/statement/syntax/escape classes); no formatter
+  and no import sorting.
+- Types: `python3 -m mypy` (clean; checks `src/cadx`, configuration in
+  `pyproject.toml`).
 - ADRs are in `docs/adr/`; coverage rationale is in `docs/coverage.md`.
 
 ## Quick Start
