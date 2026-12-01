@@ -76,3 +76,28 @@
   that uses a bbox extent as a diameter or a depth must first move the feature
   into a frame aligned with its own axis. Test geometric detectors under a
   non-principal rotation, not only at identity.
+
+- 2026-12-01: Five branches that touched disjoint modules merged with no
+  textual conflict and still broke one test: one branch changed the exit
+  code of `cadx evaluate` while another added a test that asserted the old
+  code. A clean merge is not a passing merge. Run the full suite on the merge
+  itself, and tell every parallel worker about interface changes the others
+  are making.
+
+- 2026-12-01: An allowlist derived from "everything currently in use" is
+  stricter than the hazard requires. The first label rule rejected hyphens
+  and leading digits only because no existing design used them. Derive an
+  input rule from what is unsafe (path separators, dots, a leading hyphen),
+  then check that current use passes it.
+
+- 2026-12-01: PIL's polygon fill is not translation-invariant: the same
+  polygon drawn at an offset into a cropped image differs by single pixels.
+  A pixel-identity test must compare image bytes; `Image.getbbox()` on RGBA
+  looks only at alpha and hid the difference.
+
+- 2026-12-01: `Solid.is_inside` in build123d builds a new OCCT classifier on
+  every call. Probing hole ends with it made a 100-hole plate take 17 s to
+  inspect. One `BRepClass3d_SolidClassifier` per solid, reused for all points
+  and skipped when the point is outside the solid's bounding box, takes
+  0.05 s.
+

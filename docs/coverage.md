@@ -114,6 +114,53 @@ CLI is the agent-facing interface. Those tests exercise:
   boss, and an obround slot keep their kind, size, and `through` flag under
   three non-principal placements, hole centers and axes follow the placement,
   and the principal-axis records are unchanged.
+- Requirement validation (ADR 0060, `tests/test_requirements_validation.py`,
+  kernel-free): each invalid key, missing key, wrong kind, and empty check
+  fails alone and names the key; valid forms and annotations are accepted;
+  parametric sub-checks are validated before any set runs; every README and
+  starter example validates.
+- Check expressiveness (ADR 0059, `tests/test_check_expressiveness.py`,
+  kernel-free): `min`/`max` on `feature_count` and `feature_dimension`, the
+  shared selector, `bend` scoped to one part, and the `interference` method
+  and fallback reason.
+- Parametric overlay (ADR 0058, `tests/test_parametric_overlay.py`): a set
+  overlays the run's parameters in `evaluate` and `sweep`, including the
+  kernel reproduction of the tilt case and a run directory with no recorded
+  parameters.
+- Input and exit contract (ADR 0061, `tests/test_input_exit_contract.py`,
+  kernel-free): explicit, default, malformed, and non-mapping params files;
+  `cadx evaluate` exit codes; accepted and rejected labels for all three
+  publishers.
+- Loop robustness (ADR 0062, `tests/test_loop_robustness.py`, kernel-free): a
+  failed run reaches the agent with its diagnostics path, a render exception
+  becomes a warning, and a sleeping agent is killed at the timeout.
+- Render isolation (ADR 0063, `tests/test_render_view_isolation.py`): one
+  forced failure per guard (view, section, raster, shot) leaves the other
+  outputs and a `render_view_failed` warning; all forced failures give
+  `error` and exit 1.
+- Translucent compositing (`tests/test_translucent_overlay_crop.py`): the
+  boxed composite is byte-identical to a full-canvas reference kept in the
+  test file. Material hints (`tests/test_part_meta_material_hints.py`):
+  whole-word matching, filled polymers, fiberglass, filled polycarbonate.
+- Bend validity (ADR 0064, `tests/test_sheet_metal_bend_validity.py`): a grid
+  over thickness, k-factor, radius, angle, and direction asserts `is_valid`
+  on every accepted bend and a `ValueError` on every rejected one; bad keys,
+  angles, and self-colliding chains raise with the bend index.
+- Run comparison (ADR 0065, `tests/test_compare_runs.py`): added, removed,
+  and changed objects, features, and checks from hand-built `spatial.json`
+  files, plus two runs through the real CLI.
+- Cylinder classification and merge (ADR 0066,
+  `tests/test_cylinder_classification.py`, `tests/test_detected_fact_merge.py`,
+  `tests/test_dfm_boss_vs_hole.py`): boss, blind hole, flange hole, and
+  counterbore are classified by convexity and end probing; a confirmed
+  publication gains detected facts; each DFM hole rule is tested with a
+  blind hole and with a boss.
+- Module layout (ADR 0067, `tests/test_module_layout.py`): after every `cadx`
+  submodule is imported, each name in `cadx.__all__` is still the registry
+  function.
+- Kernel marking (ADR 0068, `tests/test_kernel_block.py`): an inner pytest
+  session proves that `--block-kernel` fails an unmarked kernel test, skips a
+  marked module, and blocks subprocesses that replace `PYTHONPATH`.
 
 Known gaps:
 
