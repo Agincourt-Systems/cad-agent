@@ -72,6 +72,7 @@ def build(params):
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.kernel
 def test_revolute_joint_world_frame(tmp_path):
     """The world joint frame is a point ON the axis + the world direction; the
     posed frame equals the zero frame for a revolute; both differ from the child
@@ -96,6 +97,7 @@ def test_revolute_joint_world_frame(tmp_path):
     assert mate["origin"]["position"] == pytest.approx([100, 0, 10], abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_zero_joint_frame_matches_parent_target(tmp_path):
     """joint_world_zero reproduces the parent*target composition at angle 0."""
 

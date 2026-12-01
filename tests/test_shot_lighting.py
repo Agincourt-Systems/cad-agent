@@ -115,6 +115,7 @@ def shot_path(tmp_path: Path, payload: dict, index: int = 0) -> Path:
     return path if path.is_absolute() else tmp_path / path
 
 
+@pytest.mark.kernel
 def test_camera_light_brightens_side_view(tmp_path):
     """The dark side view becomes front-lit with one flag."""
 
@@ -135,6 +136,7 @@ def test_camera_light_brightens_side_view(tmp_path):
     assert lit["shots"][0]["light"] == pytest.approx([0.0, 1.0, 0.0])
 
 
+@pytest.mark.kernel
 def test_explicit_light_vector_accepted(tmp_path):
     """An explicit vector lights the flank and is recorded normalized."""
 
@@ -151,6 +153,7 @@ def test_explicit_light_vector_accepted(tmp_path):
     assert recorded == pytest.approx([0.0, 0.9284766908852594, 0.37139067635410373])
 
 
+@pytest.mark.kernel
 def test_invalid_light_rejected(tmp_path):
     """Garbage light specs fail fast, naming the bad value."""
 

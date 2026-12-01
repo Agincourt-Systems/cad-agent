@@ -9,6 +9,7 @@ accept and reject decisions. They require a CAD kernel for the geometry cases.
 import pytest
 
 
+pytestmark = pytest.mark.kernel
 pytest.importorskip("build123d")
 
 from cadx import runner  # noqa: E402  (imported after the kernel guard)

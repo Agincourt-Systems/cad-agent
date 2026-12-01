@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.kernel
 pytest.importorskip("build123d")
 
 from cadx import cli, renderer  # noqa: E402

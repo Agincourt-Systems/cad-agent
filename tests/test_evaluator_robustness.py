@@ -31,10 +31,10 @@ def _box(label: str, low: list[float], high: list[float]) -> dict:
         "id": f"obj.{label}",
         "label": label,
         "role": "part",
-        "bbox": {"min": low, "max": high, "size": [h - l for l, h in zip(low, high)]},
+        "bbox": {"min": low, "max": high, "size": [hi - lo for lo, hi in zip(low, high, strict=True)]},
         "mass_properties": {
             "volume": 1000.0,
-            "center_of_mass": [(l + h) / 2 for l, h in zip(low, high)],
+            "center_of_mass": [(lo + hi) / 2 for lo, hi in zip(low, high, strict=True)],
         },
     }
 
@@ -220,6 +220,7 @@ def test_tip_angle_gate_without_com_height_fails(tmp_path):
     assert "com_height" in record["error"]
 
 
+@pytest.mark.kernel
 def test_interference_fails_when_a_step_export_cannot_be_measured(tmp_path):
     """An unreadable STEP must fail the check, never count as 'no overlap'."""
 
@@ -237,6 +238,7 @@ def test_interference_fails_when_a_step_export_cannot_be_measured(tmp_path):
     assert result["by_id"]["good"]["status"] == "pass"
 
 
+@pytest.mark.kernel
 def test_interference_fails_when_an_intersection_raises(tmp_path, monkeypatch):
     """A kernel failure on one pair is an error for that pair, not a clean pass.
 

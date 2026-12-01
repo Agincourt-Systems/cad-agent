@@ -35,13 +35,52 @@ test = [
   "packaging>=21.0",
   "tomli>=1.2; python_version < '3.11'",
 ]
+# Linter and type checker (ADR 0068). Their configuration is below.
+dev = [
+  "ruff>=0.8",
+  "mypy>=1.10",
+  "types-PyYAML",
+]
 
 [project.scripts]
 cadx = "cadx.cli:main"
 
 [tool.pytest.ini_options]
-addopts = "-q"
+# --strict-markers: a misspelled marker (e.g. "kernal") is a collection
+# error, not a silently unmarked kernel test. The "kernel" marker is
+# registered in tests/conftest.py (ADR 0068).
+addopts = "-q --strict-markers"
 testpaths = ["tests"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.ruff]
+# The code's own convention. E501 (line length) is not selected below.
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# Defect-finding rules only (ADR 0068): pyflakes (F), bugbear (B), and the
+# pycodestyle classes that flag code rather than layout: imports (E4),
+# statements (E7), syntax errors (E9), invalid escape sequences (W6).
+# No formatting rules and no import sorting.
+select = ["F", "B", "E4", "E7", "E9", "W6"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/cadx"]
+mypy_path = "src"
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+warn_unreachable = true
+# Also check the bodies of unannotated functions, so a helper without
+# annotations is not a blind spot.
+check_untyped_defs = true
+
+# Third-party packages that ship no type information, listed by name so a new
+# untyped import is an error until someone decides about it. build123d and
+# ezdxf ship py.typed and are checked. OCP has no stubs. PIL: Pillow ships
+# types only from 10.x and the floor is 9.0. apexmesh_client is the optional
+# publish backend (ADR 0029).
+[[tool.mypy.overrides]]
+module = ["OCP.*", "PIL", "PIL.*", "apexmesh_client"]
+ignore_missing_imports = true

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.kernel
 pytest.importorskip("build123d")
 
 from build123d import (  # noqa: E402

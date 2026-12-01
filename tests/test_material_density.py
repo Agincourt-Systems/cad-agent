@@ -150,8 +150,6 @@ def test_part_meta_material_join():
 # End-to-end through `cadx run` (real geometry).
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
-
 
 def _run_real_design(tmp_path: Path, body: str) -> Path:
     design = tmp_path / "design.py"
@@ -162,7 +160,9 @@ def _run_real_design(tmp_path: Path, body: str) -> Path:
     return tmp_path / payload["artifact_dir"]
 
 
+@pytest.mark.kernel
 def test_material_implies_density_and_mass(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = _run_real_design(
         tmp_path,
         """
@@ -184,9 +184,11 @@ def build(params):
     assert obj["mass_properties"]["mass"] == pytest.approx(volume * 0.00270)
 
 
+@pytest.mark.kernel
 def test_part_meta_material_drives_assembly_mass_weighting(tmp_path):
     """A material named only via publish_part_meta implies density, so the
     assembly aggregation reports mass-weighting rather than volume-weighting."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_real_design(
         tmp_path,

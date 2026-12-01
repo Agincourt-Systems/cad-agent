@@ -126,6 +126,7 @@ def test_run_without_param_record_uses_sets_alone(tmp_path, record):
     assert sweep["status"] == "pass"
 
 
+@pytest.mark.kernel
 def test_tilted_plate_keeps_run_tilt_in_sweep(tmp_path):
     """Kernel reproduction of the review case: tilt 30 survives an unrelated set.
 

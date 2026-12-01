@@ -17,7 +17,6 @@ from pathlib import Path
 import pytest
 
 
-pytest.importorskip("build123d")
 pytest.importorskip("PIL")
 
 
@@ -71,9 +70,11 @@ def assembly_records(diagnostics: dict) -> list[dict]:
     return [export for export in diagnostics.get("exports", []) if export.get("assembly")]
 
 
+@pytest.mark.kernel
 def test_multi_part_run_exports_combined_assembly(tmp_path):
     """A placed two-part run yields flagged assembly exports, undoubled
     feature detection, and assembly-labeled rendered views."""
+    pytest.importorskip("build123d")
 
     from build123d import import_step
 
@@ -169,8 +170,10 @@ def fabricate_run_dir(tmp_path: Path, exports: list[dict]) -> Path:
     return run_dir
 
 
+@pytest.mark.kernel
 def test_inspect_ignores_assembly_export_for_feature_detection(tmp_path):
     """The combined STEP is excluded from detection; per-part exports feed it."""
+    pytest.importorskip("build123d")
 
     from cadx.inspector import inspect_run
 
@@ -199,8 +202,10 @@ def test_inspect_ignores_assembly_export_for_feature_detection(tmp_path):
     assert all(feature["source_object"] == "obj.part" for feature in datums)
 
 
+@pytest.mark.kernel
 def test_render_prefers_assembly_export(tmp_path):
     """Projections and the shaded raster come from the assembly artifacts."""
+    pytest.importorskip("build123d")
 
     from cadx.renderer import render_run
 
@@ -275,8 +280,10 @@ def test_summary_line_reports_assembly_extent():
     assert "assembly_bbox=10 x 10 x 30" in line
 
 
+@pytest.mark.kernel
 def test_part_labeled_assembly_skips_combined_export(tmp_path):
     """A part named 'assembly' is never clobbered by the combined export."""
+    pytest.importorskip("build123d")
 
     design = tmp_path / "design.py"
     design.write_text(
@@ -314,8 +321,10 @@ def build(params):
     assert len(import_step(str(tmp_path / step_records[0]["path"])).solids()) == 1
 
 
+@pytest.mark.kernel
 def test_single_part_run_keeps_export_contract(tmp_path):
     """Non-regression pin: single-part runs gain no assembly artifacts."""
+    pytest.importorskip("build123d")
 
     design = tmp_path / "design.py"
     design.write_text(

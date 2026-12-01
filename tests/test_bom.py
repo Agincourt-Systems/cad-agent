@@ -21,9 +21,6 @@ from pathlib import Path
 import pytest
 
 
-pytest.importorskip("build123d")
-
-
 def run_cadx(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run cadx through the same subprocess path agents use."""
 
@@ -86,8 +83,10 @@ def run_plate(tmp_path: Path) -> Path:
     return tmp_path / payload["artifact_dir"]
 
 
+@pytest.mark.kernel
 def test_part_meta_recorded_in_diagnostics(tmp_path):
     """publish_part_meta must surface a record in diagnostics.json."""
+    pytest.importorskip("build123d")
 
     run_dir = run_plate(tmp_path)
     diagnostics = json.loads((run_dir / "diagnostics.json").read_text(encoding="utf-8"))
@@ -102,9 +101,11 @@ def test_part_meta_recorded_in_diagnostics(tmp_path):
     assert plate["part_number"] == "SRM-PLATE-01"
 
 
+@pytest.mark.kernel
 def test_bom_rows(tmp_path):
     """Each published part appears with material/thickness/qty + computed area;
     vendor totals equal the sum of member rows."""
+    pytest.importorskip("build123d")
 
     run_dir = run_plate(tmp_path)
     summary = parse_stdout_json(run_cadx(tmp_path, "bom", str(run_dir)))
@@ -138,8 +139,10 @@ def test_bom_rows(tmp_path):
     assert Path(summary["bom_csv_path"]).name == "bom.csv"
 
 
+@pytest.mark.kernel
 def test_bom_deterministic(tmp_path):
     """Re-running cadx bom yields a byte-identical bom.csv that round-trips."""
+    pytest.importorskip("build123d")
 
     run_dir = run_plate(tmp_path)
 
@@ -245,9 +248,11 @@ def build(params):
     assert any(w["label"] == "ghost" for w in orphan_warnings)
 
 
+@pytest.mark.kernel
 def test_bom_sheet_metal_area_is_flat_pattern(tmp_path):
     """A bent part's BOM area is the unfolded flat-pattern area, not the largest
     face of the folded solid."""
+    pytest.importorskip("build123d")
 
     design = tmp_path / "design.py"
     design.write_text(

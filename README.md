@@ -29,14 +29,30 @@ stable.
 
 - Install (fjord has no `python3-venv`):
   `python3 -m pip install --user -e '.[cad,render,test]'`.
-- Fast suite: `python3 -m pytest tests/test_<area>.py` for the files that
-  cover the change. The repo has no slow-test marker yet, so there is no
-  smaller whole-repo suite.
-- Full suite (gate before merge): `python3 -m pytest tests/`. 846 tests, about
-  12 minutes on fjord with two other test jobs running. Do
-  not add `-q`: `addopts` in `pyproject.toml` already
-  sets it, and a second one suppresses the `N passed` result line that makes
-  the run readable as a gate.
+- Install the linter and type checker: `python3 -m pip install --user -e '.[dev]'`.
+- Do not add `-q` to pytest: `addopts` in `pyproject.toml` already sets it,
+  and a second one suppresses the `N passed` line that makes a run readable
+  as a gate. `addopts` also sets `--strict-markers`.
+- The `kernel` marker (ADR 0068) marks every test that needs the CAD kernel
+  (build123d/OCP), in-process or through a `cadx` run of a design. Mark a new
+  test `@pytest.mark.kernel` (or the file with `pytestmark`) when it does.
+- Fast suite (gate for each logical unit of work):
+  `python3 -m pytest -m "not kernel" --block-kernel`. 510 tests, 42 s on
+  fjord at load average 3 (other agents running). `--block-kernel` makes
+  build123d and OCP unimportable in the test process and every subprocess it
+  spawns, so an unmarked kernel test fails instead of passing or skipping.
+  Kernel-marked files that cannot import show as skips. Without the flag the
+  same 510 tests take about 6 minutes, because every `cadx` subprocess then
+  imports build123d (about 2 s) even for a synthetic design.
+- Extended suite (gate before merge, and before a commit that changes kernel
+  behavior): `python3 -m pytest`. 856 tests (510 fast + 346 `kernel`),
+  12.5 minutes on fjord at load average 2.5 to 3 (other agents running).
+- Lint: `ruff check src tests`. Defect rules only (pyflakes, bugbear, and
+  the pycodestyle import/statement/syntax/escape classes); no formatter and
+  no import sorting. `tests/` is clean; `src/` findings are fixed in a
+  follow-up to ADR 0068.
+- Types: `python3 -m mypy` (checks `src/cadx`; configuration in
+  `pyproject.toml`). Not yet clean; see ADR 0068.
 - ADRs are in `docs/adr/`; coverage rationale is in `docs/coverage.md`.
 
 ## Quick Start

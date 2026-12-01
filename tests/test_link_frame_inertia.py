@@ -97,11 +97,11 @@ def test_link_frame_semantics_paired():
 # Real geometry (build123d): the numeric heart of the ADR.
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
-
+@pytest.mark.kernel
 def test_link_frame_equals_world_at_identity(tmp_path):
     """An identity-placed part: link-frame tensor == world tensor exactly."""
+    pytest.importorskip("build123d")
 
     spatial = _run_design(
         tmp_path,
@@ -122,10 +122,12 @@ def build(params):
     assert mp["inertia_link_frame_semantics"] == _LINK_SEMANTICS
 
 
+@pytest.mark.kernel
 def test_link_frame_rotation_invariance(tmp_path):
     """A 30-deg-about-Z part: its link-frame tensor equals the identity twin's,
     and its off-diagonals vanish, even though the WORLD tensor has products of
     inertia. This is the D-017 fix's central property."""
+    pytest.importorskip("build123d")
 
     identity = _run_design(
         tmp_path,
@@ -166,9 +168,11 @@ def build(params):
     assert _max_abs_diff(link, twin_link) == pytest.approx(0.0, abs=1e-4)
 
 
+@pytest.mark.kernel
 def test_link_frame_translation_invariance(tmp_path):
     """A purely translated part: both tensors match the untranslated twin (both
     are taken about the part centroid, so translation moves nothing)."""
+    pytest.importorskip("build123d")
 
     base = _run_design(
         tmp_path,
@@ -201,9 +205,11 @@ def build(params):
     assert _max_abs_diff(mp["inertia_link_frame"], base_link) == pytest.approx(0.0, abs=1e-4)
 
 
+@pytest.mark.kernel
 def test_link_frame_mass_when_density_resolves(tmp_path):
     """A part with a resolved density emits ``inertia_link_frame_mass`` equal to
     ``density · inertia_link_frame`` in g*mm^2; a density-free part emits none."""
+    pytest.importorskip("build123d")
 
     spatial = _run_design(
         tmp_path,

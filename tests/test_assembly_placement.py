@@ -83,6 +83,7 @@ def _evaluate(tmp_path: Path, run_dir: Path, checks_yaml: str) -> dict:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.kernel
 def test_placement_roundtrip(tmp_path):
     """A placed part's reported bbox reflects its Location, and the placement
     is recorded on the spatial object."""
@@ -163,6 +164,7 @@ checks:
 """
 
 
+@pytest.mark.kernel
 def test_alignment_pass(tmp_path):
     """Two plates whose 4-hole patterns line up coaxially pass alignment."""
 
@@ -177,6 +179,7 @@ def test_alignment_pass(tmp_path):
     assert result["axis_offset"] == pytest.approx(0.0, abs=1e-3)
 
 
+@pytest.mark.kernel
 def test_alignment_fail_names_feature_ids(tmp_path):
     """Offsetting one plate beyond tolerance fails and names both feature ids
     plus a non-zero measured offset."""
@@ -216,6 +219,7 @@ def build(params):
 """
 
 
+@pytest.mark.kernel
 def test_interference_detects_overlap(tmp_path):
     """Two overlapping solids fail interference and report the offending pair;
     the same solids placed apart pass."""

@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 
+pytestmark = pytest.mark.kernel
 pytest.importorskip("build123d")
 
 

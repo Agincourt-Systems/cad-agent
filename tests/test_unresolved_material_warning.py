@@ -141,10 +141,10 @@ def test_no_material_declared_no_warning():
 # End-to-end through `cadx run` (real geometry): warning reaches diagnostics.
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
-
+@pytest.mark.kernel
 def test_unresolved_material_warning_reaches_diagnostics(tmp_path):
+    pytest.importorskip("build123d")
     design = tmp_path / "design.py"
     design.write_text(
         """

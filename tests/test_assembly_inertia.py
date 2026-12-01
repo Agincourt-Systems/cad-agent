@@ -55,7 +55,7 @@ def _two_box_objects(*, density: float | None, centroids):
 
     g = _box_geometric_inertia(10, 10, 10)
     objects = []
-    for label, centroid in zip(("a", "b"), centroids):
+    for label, centroid in zip(("a", "b"), centroids, strict=True):
         obj = {
             "label": label,
             "role": "part",
@@ -159,10 +159,10 @@ def test_assembly_inertia_omitted_without_part_tensors():
 # Real geometry (build123d) — guards the world-axes / about-centroid assumption.
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
-
+@pytest.mark.kernel
 def test_assembly_inertia_real_geometry(tmp_path):
+    pytest.importorskip("build123d")
     design = tmp_path / "design.py"
     design.write_text(
         """

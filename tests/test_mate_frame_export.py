@@ -86,6 +86,7 @@ def build(params):
 """
 
 
+@pytest.mark.kernel
 def test_revolute_mate_exports_frames_axis_and_origin(tmp_path):
     """The mate record carries anchor/target frames, joint axis, zero-pose origin."""
 
@@ -111,6 +112,7 @@ def test_revolute_mate_exports_frames_axis_and_origin(tmp_path):
     assert mate["origin"]["orientation"] == pytest.approx([0, 90, 0], abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_exported_frames_reconstruct_posed_placement(tmp_path):
     """A URDF consumer rebuilds the posed placement from the exported frames.
 

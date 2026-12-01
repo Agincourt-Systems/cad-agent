@@ -60,6 +60,7 @@ def test_boss_is_not_measured_by_hole_rule(rule):
     assert result["violations"] == []
 
 
+@pytest.mark.kernel
 def test_detected_blind_hole_near_edge_fails_and_boss_near_edge_passes():
     pytest.importorskip("build123d")
     from build123d import Box, Cylinder, Pos

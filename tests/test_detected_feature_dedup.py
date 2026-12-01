@@ -130,6 +130,7 @@ def _bracket_design(hole_u: float, diameter: float = 3.0, flange: int = 1) -> st
 # --- ADR 0051 core: hole_to_bend green/red on authored holes -----------------
 
 
+@pytest.mark.kernel
 def test_hole_to_bend_green_on_authored_holes(tmp_path):
     """A compliant authored hole passes an UNFILTERED hole_to_bend check.
 
@@ -160,6 +161,7 @@ def test_hole_to_bend_green_on_authored_holes(tmp_path):
     assert _rule_failures(check, "hole_to_bend") == set()
 
 
+@pytest.mark.kernel
 def test_hole_to_bend_red_when_hole_near_bend(tmp_path):
     """Moving the authored hole close to the bend fails hole_to_bend (red direction).
 
@@ -193,6 +195,7 @@ def test_hole_to_bend_red_when_hole_near_bend(tmp_path):
     assert not any(fid.startswith("feat.auto_") for fid in cited), cited
 
 
+@pytest.mark.kernel
 def test_authored_hole_not_duplicated_in_spatial(tmp_path):
     """spatial.json carries the authored hole, not a folded re-detection of it.
 
@@ -222,6 +225,7 @@ def test_authored_hole_not_duplicated_in_spatial(tmp_path):
     assert any(f.get("kind") == "planar_datum" and f.get("detected") for f in features)
 
 
+@pytest.mark.kernel
 def test_frame_flat_composes_with_authored_holes(tmp_path):
     """D-029 headline: frame:flat + hole_to_bend + hole_to_edge pass on authored holes.
 
@@ -253,6 +257,7 @@ def test_frame_flat_composes_with_authored_holes(tmp_path):
     assert _rule_failures(check, "hole_to_edge") == set()
 
 
+@pytest.mark.kernel
 def test_non_sheet_detection_unchanged(tmp_path):
     """A plain (non-bent) part's detected features are untouched.
 

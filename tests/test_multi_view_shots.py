@@ -18,9 +18,7 @@ import pytest
 from PIL import Image, ImageChops
 
 
-pytest.importorskip("build123d")
-
-from cadx import renderer  # noqa: E402
+from cadx import renderer
 
 
 def run_cadx(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -90,7 +88,9 @@ def test_top_camera_puts_plus_y_higher_on_image():
 
 # --- Criterion 1: default projector unchanged, explicit projector differs ---
 
+@pytest.mark.kernel
 def test_default_projector_writes_nonblank_png(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     stl = run_dir / "assembly.stl"
     target = tmp_path / "legacy.png"
@@ -98,7 +98,9 @@ def test_default_projector_writes_nonblank_png(tmp_path):
     assert content_bbox(target)[0] > 0
 
 
+@pytest.mark.kernel
 def test_explicit_projector_changes_the_image(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     stl = run_dir / "assembly.stl"
     iso_png = tmp_path / "iso.png"
@@ -110,7 +112,9 @@ def test_explicit_projector_changes_the_image(tmp_path):
 
 # --- Criterion 4: cameras genuinely differ (behavioural) --------------------
 
+@pytest.mark.kernel
 def test_top_and_side_views_have_different_content_shape(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     stl = run_dir / "assembly.stl"
     top_png = tmp_path / "top.png"
@@ -126,7 +130,9 @@ def test_top_and_side_views_have_different_content_shape(tmp_path):
 
 # --- Criterion 3 & 5: the `cadx shots` command ------------------------------
 
+@pytest.mark.kernel
 def test_shots_command_renders_assembly_views(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     payload = parse_json(run_cadx(tmp_path, "shots", str(run_dir)))
     assert payload["status"] == "ok", payload
@@ -140,13 +146,17 @@ def test_shots_command_renders_assembly_views(tmp_path):
     assert payload["label"] == "assembly"
 
 
+@pytest.mark.kernel
 def test_shots_views_flag_selects_subset(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     payload = parse_json(run_cadx(tmp_path, "shots", str(run_dir), "--views", "front,rear"))
     assert {shot["name"] for shot in payload["shots"]} == {"front", "rear"}
 
 
+@pytest.mark.kernel
 def test_shots_rejects_unknown_view(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = run_plate_assembly(tmp_path)
     result = run_cadx(tmp_path, "shots", str(run_dir), "--views", "iso,banana")
     assert result.returncode != 0

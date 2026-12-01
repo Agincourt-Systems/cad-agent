@@ -176,7 +176,6 @@ def test_include_roles_extends_inertia():
 # End-to-end through `cadx run` (real geometry): registry -> diagnostics -> inspector.
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
 _DESIGN = """
 from build123d import Box, Pos
@@ -208,7 +207,9 @@ def _run(tmp_path: Path, *, include_fixture: bool) -> dict:
     return json.loads((run_dir / "spatial.json").read_text())
 
 
+@pytest.mark.kernel
 def test_include_roles_end_to_end(tmp_path):
+    pytest.importorskip("build123d")
     default = _run(tmp_path, include_fixture=False)["assembly"]
     # Default: fixture excluded and reported as such.
     assert default["excluded"] == [{"label": "jig", "role": "fixture"}]

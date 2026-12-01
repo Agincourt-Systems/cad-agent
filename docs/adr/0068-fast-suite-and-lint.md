@@ -24,9 +24,16 @@ unused names, shadowed loop variables, and wrong-type calls reach review.
    module-level `pytestmark = pytest.mark.kernel`; a mixed file marks single
    tests. `--strict-markers` is in `addopts`, so a misspelled marker is a
    collection error.
-2. **Suites.** The fast suite is `python3 -m pytest -m "not kernel"`. The
-   extended suite is the full `python3 -m pytest`. README "Development" lists
-   both with test counts and measured times.
+2. **Suites.** The fast suite is `python3 -m pytest -m "not kernel"
+   --block-kernel`. The extended suite is the full `python3 -m pytest`.
+   README "Development" lists both with test counts and measured times.
+   `--block-kernel` is part of the fast-suite command, not only its proof:
+   with the kernel installed, every `cadx` subprocess imports build123d
+   (about 2 s) through the guarded `from build123d import ...` probes in
+   `src/cadx/runner.py` even for a synthetic design, which makes the same 510
+   tests take about 6 minutes instead of 42 s. Blocked, those probes take
+   their kernel-free fallback branch; the kernel branch stays covered by the
+   extended suite.
 3. **Proof of marking.** `tests/conftest.py` adds the option
    `--block-kernel`. It writes a shim directory whose `build123d` and `OCP`
    packages raise `ImportError`, puts it first on `sys.path`, prepends it to
@@ -41,8 +48,19 @@ unused names, shadowed loop variables, and wrong-type calls reach review.
      reported as skipped only if it declares the module-level `kernel` mark;
      otherwise it stays a collection error.
    The fast suite must pass with `--block-kernel`.
+   A module whose import fails only because a test was not split (a
+   mid-module `importorskip("build123d")` that also skipped the kernel-free
+   tests above it) is split: the module-level skip becomes a per-test mark
+   and an in-test `importorskip`, so the kernel-free tests run in the fast
+   suite. Nine files had that shape.
 4. **Inverse check.** Run the marked tests with the kernel blocked; a marked
-   test that passes does not need the kernel and is unmarked.
+   test that passes does not need the kernel and is unmarked. A module-marked
+   file whose import needs the kernel cannot be run blocked, so it is checked
+   with a variant shim (scratch copy only) whose `build123d` imports but whose
+   every attribute is a dummy that raises when used. Tests that pass under it
+   are unmarked if they also pass under the real `--block-kernel`. Marks stay
+   per function: a parametrized test whose cases split (the ADR 0064 bend grid,
+   40 of 148 cases kernel-free) stays marked whole.
 5. **Second marker.** Only if a kernel-free test is slow for another reason
    and the fast suite misses its time budget because of it. None is added
    speculatively.
@@ -55,11 +73,16 @@ unused names, shadowed loop variables, and wrong-type calls reach review.
    with the parallel restructuring of `src/cadx/`. Line length matches the
    code. `ruff check tests` is clean in this ADR; `src/` is fixed in a
    follow-up phase after the restructuring merges.
-8. **Mypy.** Checks `src/cadx`. The untyped third-party packages (build123d,
-   OCP, ezdxf, PIL) are listed by name in per-module overrides with
-   `ignore_missing_imports`, not a global ignore, so a new untyped import is
-   an error until someone decides about it. Errors are counted, not fixed, in
-   this phase.
+8. **Mypy.** Checks `src/cadx` with `check_untyped_defs`,
+   `warn_unreachable`, `warn_unused_ignores`, and `warn_unused_configs`.
+   Packages without type information are listed by name in one
+   `[[tool.mypy.overrides]]` with `ignore_missing_imports`, not a global
+   ignore, so a new untyped import is an error until someone decides about
+   it. The list is what mypy actually reports: `OCP.*` (no stubs), `PIL`
+   (Pillow ships types only from 10.x; the floor is 9.0), and
+   `apexmesh_client` (the ADR 0029 publish backend). build123d and ezdxf ship
+   `py.typed` and are checked, so they are not listed. Errors are counted,
+   not fixed, in this phase.
 
 ## Options considered
 
@@ -67,9 +90,9 @@ unused names, shadowed loop variables, and wrong-type calls reach review.
   decides speed. `slow` names a symptom and invites marking by feel.
 - **Proof by uninstalling build123d.** Needs a second environment; fjord has no
   venv. The shim does the same per session with no install.
-- **Shim via `PYTHONPATH` only.** Fails: 40 test helpers build their own
-  subprocess `env` with `PYTHONPATH` set to `src/` only. Editing each helper to
-  preserve the inherited path would touch 40 files for a test-mode concern;
+- **Shim via `PYTHONPATH` only.** Fails: 56 test files build their own
+  subprocess `env` with `PYTHONPATH` set to `src/` only. Editing each file to
+  preserve the inherited path would touch 56 files for a test-mode concern;
   wrapping `Popen` in blocked mode catches all of them and any future helper.
 - **Separate test directories for fast and slow tests.** Moves files and breaks
   history; a marker is enough.
@@ -86,3 +109,41 @@ Success:
 
 Failure: any of the above does not hold, or an unmarked kernel test passes or
 skips under `--block-kernel`.
+
+## After Action Report
+
+Measured 2026-12-01 on fjord at load average 2 to 3 from other agents' jobs
+(not idle).
+
+| Criterion | Result |
+|---|---|
+| Fast suite passes with `--block-kernel` | Met: 510 passed, 19 kernel modules skipped at import, 42 s. |
+| fast + marked = full | Met: 510 + 346 = 856 collected (846 before this ADR plus the 10 tests of `tests/test_kernel_block.py`). |
+| Full suite passes with the same count | Met with one caveat: 856 collected, 855 passed, 1 failed, 12.5 minutes. The failure, `tests/test_detected_fact_merge.py::test_starter_holes_get_an_axis_and_feature_alignment_evaluates`, predates this branch (ADR 0061's exit code meets ADR 0066); master fixed it in `ca5d3a3`, which this branch includes after a rebase. |
+| `ruff check tests` clean | Met. 15 findings fixed: 8 `zip()` calls made `strict=True` (each pairs equal-length vectors, so a length mismatch now fails the test instead of truncating), 5 loop names `l` renamed, one unused import, one f-string without placeholders. |
+| Fast suite under two minutes | Met only with `--block-kernel` (42 s). Unblocked, the same tests took 5 min 55 s, nearly all of it build123d imports in `cadx` subprocesses (Decision 2). |
+
+Marking: 346 tests carry `kernel`: 19 files with a module-level mark and 110
+per-test marks in 34 mixed files. An unmarked run under `--block-kernel`
+found them. No run artifact of the blocked fast suite contains the shim's
+error text, so no kernel-free test passes by failing for the wrong reason.
+
+Inverse check: no marked test passes under the real `--block-kernel` (8 fail,
+269 skip by `importorskip`). Under the dummy-attribute shim, 25 functions
+(53 cases) in 7 module-marked files passed. All were unmarked and pass in the
+real blocked fast suite: `test_center_of_mass` 10, `test_sheet_metal_bend_validity`
+7, `test_sheet_metal_bend` 5, `test_bom` 3, `test_multi_view_shots` 3,
+`test_assembly_rendering` 1, `test_contact_sheet` 1. One dummy-mode pass,
+`test_dxf_export_unit.py::test_export_flats_records_failure_as_warning`, was
+false (the dummy satisfied the `ExportDXF` availability probe) and stays
+marked.
+
+Second marker: not added. The slowest kernel-free tests take 6 to 10 s
+unblocked, but blocked the whole fast suite takes 42 s.
+
+Ruff on `src/` (not fixed here): 42 findings: B905 36, B023 2
+(`renderer.py:953`, a lambda called within its loop iteration, so a false
+positive), F401 2, E741 1, B007 1. Mypy on `src/cadx` (not fixed here): 46
+errors in 6 files: arg-type 20, index 9, attr-defined 4, union-attr 3,
+return-value 3, operator 3, assignment 2, misc 1, list-item 1; by file,
+evaluate 20, renderer 12, inspector 8, runner 4, sheetmetal 2, publish 1.

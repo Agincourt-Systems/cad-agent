@@ -15,6 +15,7 @@ from math import sqrt
 
 import pytest
 
+pytestmark = pytest.mark.kernel
 build123d = pytest.importorskip("build123d")
 
 from build123d import Box, BuildPart, BuildSketch, Circle, Cylinder, GridLocations, Location, Mode, Pos, Rectangle, extrude  # noqa: E402
@@ -89,10 +90,10 @@ def test_tilted_hole_centers_and_axes_follow_the_placement(placement):
 
     assert len(holes) == 2
     for hole in holes:
-        dot = sum(a * b for a, b in zip(hole["axis"], tuple(expected_axis)))
+        dot = sum(a * b for a, b in zip(hole["axis"], tuple(expected_axis), strict=True))
         assert abs(abs(dot) - 1.0) < 1e-6  # parallel either way round
     for expected in expected_centers:
-        nearest = min(sqrt(sum((a - b) ** 2 for a, b in zip(hole["center"], expected))) for hole in holes)
+        nearest = min(sqrt(sum((a - b) ** 2 for a, b in zip(hole["center"], expected, strict=True))) for hole in holes)
         assert nearest < 1e-4
 
 

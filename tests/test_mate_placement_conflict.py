@@ -85,11 +85,11 @@ def test_own_placement_nonidentity_helper():
 # Real geometry (build123d): the reported failure.
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
-
+@pytest.mark.kernel
 def test_mate_overriding_own_placement_warns(tmp_path):
     """A ``Pos(...)``-transformed part that is also mated warns exactly once."""
+    pytest.importorskip("build123d")
 
     payload = run_design(
         tmp_path,
@@ -114,8 +114,10 @@ def build(params):
     assert "discards" in warnings[0]["message"]
 
 
+@pytest.mark.kernel
 def test_mate_without_own_placement_is_quiet(tmp_path):
     """A plain (identity-location) mated part emits no override warning."""
+    pytest.importorskip("build123d")
 
     payload = run_design(
         tmp_path,

@@ -243,7 +243,7 @@ class TestExecutePlan:
         import cadx.publish as publish_mod
         monkeypatch.setattr(publish_mod, "_api_error_type", lambda: FakeApiError)
         plan = build_plan(make_run_dir(tmp_path))
-        client = FakeClient(conflict_revisions={(f"part-SCS-100", RUN_NAME)})
+        client = FakeClient(conflict_revisions={("part-SCS-100", RUN_NAME)})
         result = execute_plan(client, "proj-1", plan)
         # The conflicted revision resolved to the existing one and BOM lines
         # were still created for every row.
