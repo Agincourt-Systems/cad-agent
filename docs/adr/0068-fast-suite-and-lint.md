@@ -147,3 +147,56 @@ positive), F401 2, E741 1, B007 1. Mypy on `src/cadx` (not fixed here): 46
 errors in 6 files: arg-type 20, index 9, attr-defined 4, union-attr 3,
 return-value 3, operator 3, assignment 2, misc 1, list-item 1; by file,
 evaluate 20, renderer 12, inspector 8, runner 4, sheetmetal 2, publish 1.
+
+### Phase two: `src/` lint and types
+
+Done after the ADR 0067 module split merged (master `d893744`), on branch
+`opus/adr-0068-src-lint`. The goal was zero findings with no behavior change.
+
+| Criterion | Result |
+|---|---|
+| `ruff check src tests` clean | Met: 41 findings fixed. |
+| `python3 -m mypy` clean | Met: 46 errors fixed, no `type: ignore`, configuration unchanged. |
+| Fast suite passes with `--block-kernel` | Met: 512 passed, 19 skipped, 258 deselected, 38 s. |
+| Extended suite passes | Met: 858 passed in 11 min 33 s (load average 1 to 1.8). |
+
+Ruff. B905 had 36 `zip()` calls. Six are `strict=True` because the two
+sequences have equal length by construction in that code: `compare._same`
+(lengths compared just before), `evaluate._check_feature_dimension` (the
+values list is built from the selection one line above), two
+`inspector` sites over `vector_from` 3-vectors, `inspector` arc flags
+(`_bend_arc_flags` returns one flag per cylinder), and `renderer._bounds_union`
+(both lists built with `range(3)`). Twenty-eight are `strict=False`: their
+lengths come from `spatial.json`, a design, or a caller, so they keep the
+truncation they had. The DFM flange walk zipped a list with its own tail and
+is now `itertools.pairwise`; the specular half-vector sum of two 3-tuples is
+written out per component. B023 (`renderer.py`, view SVG loop) binds the loop
+variables as lambda defaults; the lambda was called within its iteration, so
+this changes nothing at runtime. E741 renamed `l`; B007 iterates
+`by_object.values()`; F401 removed an unused `json` import.
+
+Mypy. Fixes by kind, all without runtime effect:
+- Annotations: `apexmesh._api_error_type` returns `type[BaseException]`
+  (the reported "raise of a non-exception type" was this annotation, not a
+  defect); the export format tables in `exports.py`; a detected cylinder
+  feature in `inspector.py` as `dict[str, Any]`; `sheetmetal`'s flat profile
+  as `Any`, matching its dataclass field; `renderer._shade_triangle` and
+  `_composite_translucent` colors as `tuple[int, ...]`, because their length
+  follows the material spec.
+- Narrowing: `isinstance(source, str)` before two dict lookups keyed by
+  source label in `inspector.py`; a `density is not None` and an
+  `inertia is not None` that the surrounding guard already implies; six
+  `assert value is not None` after the error return of helpers that return
+  exactly one of `(value, error)` in `evaluate.py`.
+- One `cast` in `evaluate._check_interference`: `_interference_objects` returns
+  `(None, None)` only for a `spatial.json` whose `objects` is null, which then
+  fails exactly as before.
+- `renderer`: projectors carried their camera view as an attribute set on a
+  function. A small `_Projector` class now holds the projection and `view`;
+  `_project_iso` and the orthographic cameras are instances with the same
+  call signature and the same `view` values. 3-tuples are built per
+  component instead of from generators, and the SVG layer colors are
+  `ezdxf.colors.RGB`, the type build123d declares; it is a tuple, so
+  build123d takes the same conversion branch.
+
+No real defect was found, so no test was added.
