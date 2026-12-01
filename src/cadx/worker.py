@@ -18,6 +18,9 @@ from cadx.mass import (
     apply_link_frame_inertia_mass,
     apply_material_density,
 )
+from cadx.normalize import (
+    normalize_published,
+)
 from cadx.placement import (
     resolve_mates,
 )
@@ -29,7 +32,6 @@ from cadx.runner import (
     _export_build123d_object,
     _export_flats,
     _export_sheet_metal,
-    _normalize_published,
     _runtime_metadata,
 )
 
@@ -76,7 +78,7 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
         # ADR 0024: resolve declarative mates into placements before any
         # normalization or export observes the geometry.
         mate_warnings = resolve_mates(raw_registry["published"])
-        published = [_normalize_published(entry) for entry in raw_registry["published"]]
+        published = [normalize_published(entry) for entry in raw_registry["published"]]
         # ADR 0035: resolve declared materials to densities and per-part masses
         # before diagnostics is written, so the implied densities reach the
         # assembly center-of-mass aggregation performed by inspect_run.
