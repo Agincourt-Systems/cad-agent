@@ -113,6 +113,47 @@ authoritative artifact index.
 The harness is designed so text-only agents can reason from JSON and
 multimodal agents can inspect the rendered contact sheet and shaded CAD image.
 
+## Comparing runs
+
+`cadx compare LEFT_RUN RIGHT_RUN` reads both runs' `spatial.json` (and
+`checks.json` when both runs have one) and prints one JSON object (ADR 0065):
+
+```json
+{
+  "status": "ok", "left": "artifacts/runs/0001", "right": "artifacts/runs/0002",
+  "changes": {
+    "objects": {"obj.plate": {"bbox.size": [0, 0, 0], "bbox.min": [5, 0, 0], "...": "..."}},
+    "objects_added": ["obj.tab"], "objects_removed": [],
+    "features": {"added": [], "removed": [],
+                 "changed": {"feat.hole": {"center": {"left": [10, 0, 0], "right": [12, 0, 0]}}}},
+    "checks": {"changed": {"width": {"left": "pass", "right": "fail"}}, "added": [], "removed": []}
+  },
+  "summary": {"identical": false, "tolerance": {"relative": 1e-06, "absolute": 1e-06},
+              "checks_compared": true, "counts": {"objects_added": 1, "...": 0}}
+}
+```
+
+- `changes.objects` has one entry per object id present in both runs, with
+  `right - left` for each metric present on both sides: `bbox.size`,
+  `bbox.min`, `bbox.max`, `bbox.center`, `mass_properties.center_of_mass`,
+  `placement.position`, `placement.orientation` (vectors), and
+  `mass_properties.volume`, `.area`, `.mass`, `topology.solids`, `.faces`,
+  `.edges`, `.vertices` (numbers). Deltas are reported even when zero. A
+  metric present on only one side is listed in `one_sided` instead.
+- `changes.features.changed` lists only features whose record differs, with
+  each differing field's left and right value (`null` where a field is
+  absent). Detected feature ids (`feat.auto_*`) are numbered in detection
+  order, so an edit that adds faces can show a renumbered feature as removed
+  plus added.
+- `changes.checks` is `null` when either run has no `checks.json`
+  (`summary.checks_compared` is then `false`).
+- `summary.identical` is true exactly when every count in `summary.counts`
+  is zero: no object, feature, or check was added or removed, no check
+  changed status, and every compared number agrees within
+  `math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)`.
+- A run directory without `spatial.json` prints
+  `{"status": "error", "message": ...}` naming it, and exits 2.
+
 ## Requirement check types
 
 `requirements.yaml` drives autonomous convergence. `cadx evaluate` supports these

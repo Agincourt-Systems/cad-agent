@@ -63,7 +63,7 @@ also prints a traceback on stderr, and the message does not say what to do.
    run directory and telling the caller to run `cadx run` or `cadx inspect`
    first. The `compare` branch of `cli._dispatch` catches `ValueError` and
    prints `{"status": "error", "message": ...}` with exit code 2 and no
-   traceback, the same pattern as `shots`. This is a four-line edit to
+   traceback, the same pattern as `shots`. This is a five-line edit to
    `cli.py`, which another track owns.
 
 ## Options considered
@@ -112,4 +112,22 @@ also prints a traceback on stderr, and the message does not say what to do.
 
 ## After Action Report
 
-Pending.
+All success criteria are met. `tests/test_compare_runs.py` adds 17 tests (15
+kernel-free, 2 through the CLI); all 17 failed before the change (16 on the
+missing keys, the CLI error test on the traceback and `[Errno 2]` message)
+and pass after it in about 8 s.
+
+- **Compatibility.** The existing compare assertions in
+  `tests/test_cli_contract.py` and `tests/test_end_to_end_agent_loop.py`
+  pass unchanged. The one behavioral difference for old inputs is that an
+  object without a `bbox` no longer raises `KeyError`; its other metrics are
+  compared and `bbox.size` is omitted.
+- **Real runs.** Comparing two real runs where a second part was added and a
+  published hole moved 2 mm reports `objects_added: ["obj.tab"]`, the hole's
+  `center` change, `checks: null`, and `identical: false`. The added part's
+  detected planar datums appear in `features.added`, which is correct but
+  noisy; geometric feature matching remains the deferred option above.
+- **Error path.** A run directory without `spatial.json` now exits 2 with a
+  message naming the directory and the command to run, and stderr is empty.
+- **Outside the file list.** `src/cadx/cli.py` gained the five-line
+  `ValueError` guard on the `compare` branch.
