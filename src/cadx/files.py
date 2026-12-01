@@ -86,6 +86,37 @@ def load_yaml(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
+class ParamsFileError(ValueError):
+    """A design parameters file is missing (when required) or not a YAML mapping."""
+
+
+def load_params(path: Path, *, required: bool) -> dict[str, Any]:
+    """Load a design parameters file (ADR 0061).
+
+    ``required`` is True when the user named the file explicitly; a missing
+    file is then an error rather than "no parameters". An empty file is an
+    empty mapping. Raises :class:`ParamsFileError`, whose message names
+    ``path``, when a required file is missing, the YAML does not parse, or the
+    document is not a mapping.
+    """
+
+    if not path.exists():
+        if required:
+            raise ParamsFileError(f"params file not found: {path}")
+        return {}
+    try:
+        params = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ParamsFileError(f"params file {path} is not valid YAML: {exc}") from exc
+    if params is None:
+        return {}
+    if not isinstance(params, dict):
+        raise ParamsFileError(
+            f"params file {path} must contain a YAML mapping, not {type(params).__name__}"
+        )
+    return params
+
+
 def write_yaml(path: Path, payload: dict[str, Any]) -> None:
     """Write resolved YAML in a stable key order."""
 

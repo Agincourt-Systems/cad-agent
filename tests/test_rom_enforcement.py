@@ -116,7 +116,8 @@ def test_fail_on_range_violation_fails_and_names_mate(tmp_path):
     run_dir = _run(tmp_path)
 
     result = run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", "requirements.yaml")
-    assert result.returncode == 0, result.stderr
+    # ADR 0061: evaluate exits 1 when a check fails.
+    assert result.returncode == 1, result.stderr
     evaluation = json.loads(result.stdout)
     assert evaluation["status"] == "fail", evaluation
 

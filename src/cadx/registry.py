@@ -8,6 +8,7 @@ objects and critical features.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from typing import Any
 
@@ -60,6 +61,28 @@ _MATE_KIND_POSES: dict[str, tuple[str, ...]] = {
     "prismatic": ("travel",),
     "cylindrical": ("angle", "travel"),
 }
+
+
+# ADR 0061: a label becomes the export file name ``<label>.<ext>`` and the
+# ``obj.<label>`` reference, which the evaluator splits on ".". The allowlist
+# is the strictest rule that admitted every label in use when it was chosen.
+_LABEL_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+_LABEL_MAX_LENGTH = 128
+
+
+def _require_safe_label(label: Any) -> None:
+    """Raise ``ValueError`` unless ``label`` is safe as a file name and reference."""
+
+    if (
+        not isinstance(label, str)
+        or len(label) > _LABEL_MAX_LENGTH
+        or _LABEL_PATTERN.fullmatch(label) is None
+    ):
+        raise ValueError(
+            f"label {label!r} is invalid: a label must start with an ASCII letter and contain "
+            f"only ASCII letters, digits, and underscores (at most {_LABEL_MAX_LENGTH} characters), "
+            "because it is used as the export file name <label>.<ext> and in obj.<label> references"
+        )
 
 
 def _require_unused_label(label: str) -> None:
@@ -182,7 +205,8 @@ def publish(
     from a full CAD kernel installation.
 
     ``label`` must be unique among published objects (including sheet-metal
-    parts); a repeated label raises :class:`ValueError`.
+    parts) and match ``[A-Za-z][A-Za-z0-9_]*`` with at most 128 characters
+    (ADR 0061); a repeated or unsafe label raises :class:`ValueError`.
 
     ``placement`` is an optional build123d ``Location`` that positions the part
     in a common assembly frame. When supplied, the harness applies it before
@@ -207,6 +231,7 @@ def publish(
 
     if placement is not None and mate is not None:
         raise ValueError("publish() accepts either placement or mate, not both")
+    _require_safe_label(label)
     _require_unused_label(label)
 
     # ADR 0055 (D-031): validate the unit first (a typo fails loudly even when no
@@ -244,9 +269,11 @@ def publish_flat(label: str, profile: Any, *, layer: str = "cut", thickness_mm: 
 
     The profile is stored by reference rather than deep-copied because it wraps
     an Open Cascade handle, exactly as ``publish`` keeps the live object. Extra
-    keyword metadata is preserved for downstream BOM/DFM consumers.
+    keyword metadata is preserved for downstream BOM/DFM consumers. An unsafe
+    ``label`` raises ``ValueError`` (ADR 0061).
     """
 
+    _require_safe_label(label)
     _FLATS.append(
         {
             "label": label,
@@ -302,6 +329,7 @@ def publish_sheet_metal(
 
     if placement is not None and mate is not None:
         raise ValueError("publish_sheet_metal() accepts either placement or mate, not both")
+    _require_safe_label(label)
     _require_unused_label(label)
 
     # ADR 0050: serialize the flat blank's own description — developed length,

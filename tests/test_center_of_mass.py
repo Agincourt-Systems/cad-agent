@@ -36,6 +36,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 # --------------------------------------------------------------------------
 # Real-geometry tests (need build123d).
 # --------------------------------------------------------------------------
@@ -191,7 +199,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(passing)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(passing)))
     assert result["status"] == "pass"
 
     failing = tmp_path / "fail.yaml"
@@ -207,7 +215,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(failing)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(failing)))
     assert result["status"] == "fail"
     assert "cog" in result["failed"]
 
@@ -229,7 +237,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(inside)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(inside)))
     assert result["status"] == "pass"
     checks = json.loads((run_dir / "checks.json").read_text())
     tip = next(c for c in checks["checks"] if c["id"] == "tip")
@@ -248,7 +256,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(outside)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(outside)))
     assert result["status"] == "fail"
     checks = json.loads((run_dir / "checks.json").read_text())
     tip = next(c for c in checks["checks"] if c["id"] == "tip")
@@ -279,7 +287,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     assert result["status"] == "pass"
     checks = json.loads((run_dir / "checks.json").read_text())
     region_check = next(c for c in checks["checks"] if c["id"] == "cog_region")
@@ -314,7 +322,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     checks = json.loads((run_dir / "checks.json").read_text())
     by_id = {c["id"]: c for c in checks["checks"]}
     assert by_id["tip_ok"]["status"] == "pass"

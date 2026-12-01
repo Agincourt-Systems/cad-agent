@@ -293,7 +293,8 @@ checks:
     run_dir = tmp_path / run_payload["artifact_dir"]
 
     result = run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", "requirements.yaml")
-    assert result.returncode == 0, result.stderr
+    # ADR 0061: evaluate exits 1 when a check fails.
+    assert result.returncode == 1, result.stderr
     evaluation = json.loads(result.stdout)
     assert evaluation["status"] == "fail"
 

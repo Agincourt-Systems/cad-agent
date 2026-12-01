@@ -87,6 +87,57 @@ was produced, or when there was nothing to render. It exits 1 with
 If `build123d` is not installed, `cadx run` still starts and reports a clear
 dependency error when the design source imports `build123d`.
 
+`--params` (on `run` and `loop`) names a YAML mapping of design parameters.
+When it is omitted, `params.yaml` in the working directory is used if it
+exists and a missing file means "no parameters". A path given explicitly must
+exist. A params file that does not parse, or is not a mapping, fails the
+command with `{"status": "error", "message": ...}` naming the file and exit 1,
+before any run directory is created.
+
+### Exit codes
+
+Every subcommand prints one JSON object on stdout. An error that stops a
+subcommand prints `{"status": "error", "message": ...}`.
+
+| Subcommand | Exit 0 means | Exit 1 means |
+|---|---|---|
+| `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
+| `run` | run `status` is `ok` | the run failed (`error`, `timeout`), or the params file is missing or malformed |
+| `evaluate` | every check passed | at least one check failed, or an error stopped the command |
+| `sweep` | every parametric set passed | at least one set failed, or an error |
+| `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
+| `publish` | the run was published | the hub rejected it, or an error |
+
+Exit 2 means the command could not start: an argparse usage error, an invalid
+option value (`shots --views`/`--light`, `publish` without exactly one of
+`--project`/`--project-id`), or a missing optional dependency (`publish`
+without `apexmesh-client`).
+
+### `cadx loop`
+
+Each iteration runs the design, renders it, and evaluates it. It stops with
+`pass` at the first passing evaluation. Otherwise, while iterations remain,
+it runs `--agent-command` in the working directory and starts the next
+iteration. The agent reads the iteration from environment variables:
+`CADX_ITERATION`, `CADX_LAST_RUN_DIR`, `CADX_RUN_STATUS` (`ok`, `error`, or
+`timeout`), `CADX_DIAGNOSTICS_PATH` (the run's `diagnostics.json`, which
+holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
+(`fail`, or the run status when the run failed), `CADX_REPORT_PATH`, and
+`CADX_CHECKS_PATH` (both empty when the run failed).
+
+- A failed run (syntax error, exception in `build`, timeout) is passed to the
+  agent so it can repair it; the loop does not stop there.
+- A render error is recorded as a `render_failed` entry in the iteration's
+  `warnings` and the evaluation still runs.
+- `--agent-timeout-seconds` (default 1800, 0 disables) limits each agent
+  call. On timeout the agent's whole process group is killed, the agent
+  record has `status: "agent_timeout"`, and the loop stops.
+
+The result `reason` is `checks_passed` (exit 0), or `max_iterations`,
+`run_failed` (the limit was reached on a failed run; `status` is the run
+status), `agent_failed` (non-zero agent exit), or `agent_timeout` (all exit
+1). `artifacts/loop.json` records every iteration.
+
 ## Artifact Contract
 
 Each successful run creates:
@@ -116,7 +167,12 @@ it from the run rather than assuming a fixed list:
 Labels must be unique within a run: a second `publish` or
 `publish_sheet_metal` with a label that is already published raises a
 `ValueError` at that design line, because each export is written to
-`<label>.<ext>` and each check resolves `obj.<label>`.
+`<label>.<ext>` and each check resolves `obj.<label>`. For the same reason
+`publish`, `publish_flat`, and `publish_sheet_metal` accept only a label that
+starts with an ASCII letter and contains only ASCII letters, digits, and
+underscores, at most 128 characters (`plate`, `bracket_2`); any other label
+(`a/b`, `..`, `.hidden`, `a.b`, `plate-a`, `" plate"`) raises a `ValueError`
+naming it.
 
 `diagnostics.json` lists every export the run actually wrote; treat it as the
 authoritative artifact index.

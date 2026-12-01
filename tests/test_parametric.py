@@ -40,6 +40,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def write_width_design(tmp_path: Path) -> Path:
     """A design whose published plate width equals ``params['width']``.
 
@@ -111,7 +119,7 @@ checks:
 """,
     )
 
-    result = parse_stdout_json(
+    result = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements))
     )
     assert result["status"] == "pass"
@@ -156,7 +164,7 @@ checks:
 """,
     )
 
-    result = parse_stdout_json(
+    result = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements))
     )
     assert result["status"] == "fail"
@@ -272,7 +280,7 @@ checks:
 """,
     )
 
-    result = parse_stdout_json(
+    result = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements))
     )
     assert result["status"] == "fail"
@@ -364,7 +372,7 @@ def test_parametric_sweep_resolves_sibling_imports(tmp_path):
     run_dir = tmp_path / payload["artifact_dir"]
     requirements = write_requirements(tmp_path, SIBLING_SWEEP)
 
-    parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     sweep = next(c for c in checks["checks"] if c["id"] == "stack_up")
     in_range = next(s for s in sweep["sets"] if s["params"]["width"] == 38)
@@ -385,7 +393,7 @@ def test_parametric_failed_set_reports_worker_error(tmp_path):
     run_dir = tmp_path / payload["artifact_dir"]
     requirements = write_requirements(tmp_path, SIBLING_SWEEP)
 
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     assert "stack_up" in result["failed"]
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     sweep = next(c for c in checks["checks"] if c["id"] == "stack_up")

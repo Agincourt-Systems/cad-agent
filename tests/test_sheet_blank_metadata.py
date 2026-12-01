@@ -43,6 +43,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 # One bracket serves every test: 40/60 mm flanges, 30 mm width, t = 2.29 mm,
 # R = 2.29 mm, K = 0.44 — the downstream probe's reference part. Developed
 # length = 40 + BA + 60 with BA = (pi/2)(2.29 + 0.44*2.29) ≈ 5.18 mm, so the
@@ -82,7 +90,7 @@ def _run_bracket(tmp_path: Path) -> Path:
 def _evaluate(tmp_path: Path, run_dir: Path, requirements_yaml: str) -> dict:
     requirements = tmp_path / "requirements.yaml"
     requirements.write_text(textwrap.dedent(requirements_yaml), encoding="utf-8")
-    parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     assert len(checks["checks"]) == 1, checks
     return checks["checks"][0]

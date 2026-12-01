@@ -18,7 +18,7 @@ from types import ModuleType
 from typing import Any
 
 from cadx.density import resolve_density
-from cadx.files import load_yaml, next_run_dir, read_json, write_json, write_yaml
+from cadx.files import load_params, next_run_dir, read_json, write_json, write_yaml
 from cadx.registry import clear_registry, publish, snapshot_registry
 
 
@@ -1470,6 +1470,7 @@ def run_design(
     artifact_root: Path,
     timeout_seconds: float = 30,
     import_dir: Path | None = None,
+    params_required: bool = False,
 ) -> dict[str, Any]:
     """Run a design source and create a numbered artifact directory.
 
@@ -1479,11 +1480,16 @@ def run_design(
     the original design directory, because the copy's directory holds no
     siblings. Returns the compact run payload (``run_id``, ``status``,
     ``artifact_dir``, ``published``, ``errors``).
+
+    ``params_required`` is True when the user named ``params_path``
+    explicitly. Raises :class:`cadx.files.ParamsFileError` before any run
+    directory is created when that file is missing, or when the params file
+    is not a YAML mapping (ADR 0061).
     """
 
     source_path = source.resolve()
     import_path = (import_dir or source_path.parent).resolve()
-    params = load_yaml(params_path)
+    params = load_params(params_path, required=params_required)
     run_id, run_dir = next_run_dir(artifact_root)
     run_dir.mkdir(parents=True, exist_ok=False)
 
