@@ -258,6 +258,21 @@ A hole `u` runs from its flange's leading edge; `v` runs across the width from t
 centreline. A hole that would straddle a bend line, or run off the blank, is a
 clear error.
 
+**Leg lengths and bend limits.** The flange lengths are straight-leg lengths:
+each folded leg keeps its flat length and the bend arc is added at the corner,
+so a single 90 degree bend folds to the bounding box
+`(flange_a + rho + t/2, width, flange_b + rho + t/2)` with
+`rho = inside_radius + k_factor * t`. The developed length is
+`sum(flanges) + sum(bend allowances)`. The folded solid's inside fibre has
+radius `inside_radius + (k_factor - 0.5) * t`, so a small inside radius with a
+k-factor below 0.5 cannot be drawn: a bend is rejected unless
+`0 < angle_deg <= 180` and that radius times `radians(angle_deg)` is at least
+0.01 mm. The `ValueError` names the bend index and the smallest inside radius
+that works (for inside radius 0.2, k-factor 0.33, thickness 3, and 90 degrees:
+0.517 mm). A chain whose folded solid is still not valid (a zero-length leg, or
+legs that cross after folding) also raises `ValueError` instead of exporting a
+broken solid (ADR 0064).
+
 **Coordinate frames.** The flat pattern is width-centred (`x in [0, developed]`,
 `y in [-width/2, +width/2]`). The folded solid puts the base flange's lower fibre
 on `z = 0`, the length along `+x`, and by default is extruded across its width to

@@ -132,4 +132,29 @@ and direction (scripts kept out of the repo; results here).
 
 ## After Action Report
 
-Pending.
+All success criteria are met. `tests/test_sheet_metal_bend_validity.py` adds
+185 tests; before the change 72 of the first 182 failed (every rejection,
+message, and backstop test) and the 110 accepted grid cases passed, which is
+the intended "accepted geometry is unchanged" pin. After the change all 185
+pass in about 7 s.
+
+- **Threshold.** A wider probe than the test grid (thickness 0.05 to 25 mm,
+  k-factor 0 to 1, angle 0.01 to 180 degrees, both directions, four radii
+  per cell at and above the threshold) accepted 6,912 bends and every one
+  built with `is_valid` True. The same probe at a ten times smaller
+  threshold (0.001 mm) also had no failures, so the 0.01 mm rule has at
+  least a tenfold margin on that grid. Bends at half the threshold still
+  built in all 1,400 probes, so the rule rejects some bends the kernel could
+  build; the cost is an inside radius at most 0.01 / radians(angle) mm larger
+  than strictly needed (0.0064 mm at 90 degrees).
+- **Backstop.** Self-crossing chains do not always raise in the kernel: three
+  `up` bends that fold the last leg through the base build a solid with
+  `is_valid` False, and two colliding `up` hems raise `StdFail_NotDone`. Both
+  now raise the backstop `ValueError`. A chain whose last leg passes beside
+  the base without touching it is valid and still builds.
+- **Unchanged geometry.** No existing test assertion changed. The sheet-metal,
+  DXF, flat-registry, DFM, BOM, and CLI files listed in the final report pass.
+- **Deviation.** The brief did not ask to reject a negative
+  `inside_radius`; decision 3 explains why the rule needs it. Numeric values
+  are accepted as any `numbers.Real` (numpy scalars included), not only
+  `int` and `float`, so designs that compute bends with numpy keep working.
