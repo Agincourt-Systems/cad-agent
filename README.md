@@ -18,10 +18,9 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0066 are implemented and
+  requirement check types listed below. ADRs 0001–0068 are implemented and
   merged.
-- In progress: ADR 0067 (module layout: split `runner.py`, rename
-  `cadx/publish.py`) and ADR 0068 (fast suite, `ruff`, `mypy`).
+- In progress: none. No ADR is active.
 - Broken or missing: the `symmetry` and `visual` check types raise
   `ValueError` (specified, not implemented). Proposals are in `LOG.md`.
 
@@ -39,7 +38,7 @@ stable.
 - Each logical unit of work is gated by three checks, all of which must
   pass: the fast suite, `ruff check src tests`, and `python3 -m mypy`.
 - Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 512 tests,
-  38 s on fjord at load average 1 to 2 (other agents running).
+  38 s on fjord.
   `--block-kernel` makes build123d and OCP unimportable in the test process
   and every subprocess it spawns, so an unmarked kernel test fails instead of
   passing or skipping. Kernel-marked files that cannot import show as skips.
@@ -47,7 +46,7 @@ stable.
   subprocess then imports build123d (about 2 s) even for a synthetic design.
 - Extended suite (gate before merge, and before a commit that changes kernel
   behavior): `python3 -m pytest`. 858 tests (512 fast + 346 `kernel`),
-  11.5 minutes on fjord at load average 1 to 1.8 (other agents running).
+  11.5 minutes on an otherwise idle fjord.
 - Lint: `ruff check src tests` (clean). Defect rules only (pyflakes, bugbear,
   and the pycodestyle import/statement/syntax/escape classes); no formatter
   and no import sorting.

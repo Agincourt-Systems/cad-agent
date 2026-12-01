@@ -899,3 +899,61 @@ Found by the agents, out of scope, not fixed (proposals):
    remove the ADR 0064 limit, and would move every bent design by
    `(0.5 - k) * t` per corner (deferred in ADR 0064).
 
+## 2026-12-01 — Review proposals 16–18 implemented (ADRs 0067–0068)
+
+Wave two ran two Opus 5.5 agents after wave one merged, because both touch
+files every other change touches. The tooling agent did not edit `src/` while
+the layout agent restructured it, and finished `src/` in a second phase on
+the merged tree. All 19 proposals of the 2026-11-24 review are now done.
+
+| Proposal | ADR / branch | Result |
+|---|---|---|
+| 16, 17 | 0067 `opus/adr-0067-module-layout` | `cadx/publish.py` is `cadx/apexmesh.py`, so importing it no longer rebinds `cadx.publish` (breaking for anyone importing the module by its old name; no shim is possible). `runner.py` went from 1,537 to 225 lines and keeps process control; the rest is `placement.py`, `mass.py`, `normalize.py`, `exports.py`. `shared.py` holds the one definition of `resolve_export_path`, `object_index`, `point_segment_distance`, `vector_from`. No module imports an underscore-prefixed name from another. |
+| 18 | 0068 `opus/adr-0068-fast-suite-and-lint`, `opus/adr-0068-src-lint` | A `kernel` marker (346 tests) and a fast suite of 512 tests in 38 s. `--block-kernel` makes build123d and OCP unimportable in the session and its subprocesses, which proves the marking. `ruff` (F, B, E4, E7, E9, W6) and `mypy` are configured and clean on `src` and `tests`. |
+
+Coordinator checks and changes:
+
+- The "pure move" claim of ADR 0067 was checked independently: the syntax
+  tree of all 283 function and class definitions before the split was
+  compared with the tree after it, with leading underscores stripped. Every
+  difference was a rename, a docstring, or one of two rewrites in `shared.py`
+  that were read and found equivalent.
+- `claude/adr-0068-restore-package-find`: the ADR 0068 edit of
+  `pyproject.toml` deleted `[tool.setuptools.packages.find]`. Restored.
+- In the lint pass, 28 `zip` calls keep the old truncating behavior with an
+  explicit `strict=False` and 6 use `strict=True` where both sides have equal
+  length by construction. The pass added no `type: ignore`, one `cast`, and
+  found no real defect.
+
+Gate on the final merge: `858 passed in 693.52s`; fast suite
+`512 passed, 19 skipped, 258 deselected in 37.86s`; `ruff check src tests`
+and `python3 -m mypy` clean.
+
+Observation: the fast suite is fast only with `--block-kernel`. Unblocked,
+the same 512 tests take about 6 minutes, because every `cadx` subprocess
+imports build123d (about 2 s) through the guarded probes in the run path even
+for a synthetic design. The blocked run takes the fallback branch of those
+probes; the kernel branch is covered by the extended suite.
+
+Proposals (not implemented):
+
+1. Skip the build123d import in a run that publishes no real shape, so the
+   unblocked fast suite is fast too.
+2. Validate vector lengths at input boundaries. These sites truncate a
+   vector of the wrong length silently: `evaluate._axis_alignment` (a
+   2-component axis or center gives a wrong angle or offset),
+   `compare._vector_delta`, the feature-center distance in `dfm._pair_gap`,
+   `placement.placement_position` and its callers, and
+   `normalize._translate_bbox`.
+3. `spatial.json` with `"objects": null` raises a `TypeError` inside
+   `_check_interference` (caught by the per-check boundary) instead of a
+   named error.
+4. `cadx run missing.py` prints a Python traceback on stderr before its JSON
+   error (`FileNotFoundError` from `shutil.copy2` in `run_design`).
+5. `evaluate.py` is now the largest module (about 1,870 lines) after ADRs
+   0058 to 0060. Splitting the key table and validator from the check
+   implementations would follow the ADR 0067 pattern.
+6. `tests/test_sheet_metal_bend_validity.py` marks its whole grid `kernel`,
+   although 40 of the 148 cases are kernel-free.
+7. `docs/specs/*.md` cite `runner.py` line locations that ADR 0067 moved.
+
