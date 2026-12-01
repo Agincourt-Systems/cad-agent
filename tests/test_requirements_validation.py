@@ -309,3 +309,39 @@ def test_readme_and_starter_examples_validate():
     checks = yaml.safe_load(STARTER_REQUIREMENTS)["checks"] + _readme_checks()
     assert len(checks) >= 5
     assert {check["id"]: _validate_check(check) for check in checks} == {check["id"]: None for check in checks}
+
+
+@pytest.mark.parametrize(
+    ("check", "fragment"),
+    [
+        # A bend check with no clause, or with only a tolerance or a part
+        # scope, asserts nothing about any bend.
+        ({"id": "v", "type": "bend"}, "'count'"),
+        ({"id": "v", "type": "bend", "tolerance": 0.5}, "'count'"),
+        ({"id": "v", "type": "bend", "object": "obj.left"}, "'count'"),
+        # A manufacturability check with no rules runs no rule.
+        ({"id": "v", "type": "manufacturability"}, "'rules'"),
+        ({"id": "v", "type": "manufacturability", "thickness": 2.0}, "'rules'"),
+        ({"id": "v", "type": "manufacturability", "rules": []}, "'rules'"),
+    ],
+)
+def test_check_that_asserts_nothing_fails_instead_of_passing(tmp_path, check, fragment):
+    results = _evaluate(tmp_path, [check, _GOOD])
+
+    assert results["v"]["status"] == "fail"
+    assert fragment in results["v"]["error"]
+    assert results["good"]["status"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"id": "v", "type": "parametric", "params": []},
+        {"id": "v", "type": "view_cone", "apex": [-50, 5, 5], "axis": [1, 0, 0], "half_angle_deg": 45, "targets": []},
+    ],
+)
+def test_empty_list_of_cases_fails_instead_of_passing(tmp_path, check):
+    record = _evaluate(tmp_path, [check])["v"]
+
+    assert record["status"] == "fail"
+    assert "empty list" in record["error"]

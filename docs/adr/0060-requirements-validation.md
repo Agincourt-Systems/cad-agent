@@ -134,3 +134,14 @@ implementation to cover the remaining validator branches.
 The removed guards are listed in decision 7. The non-numeric `half_angle_deg`
 branch of `_check_view_cone` was also removed, because the table types the key
 as a number.
+
+### Addendum before merge: checks that assert nothing
+
+The AAR above left two fail-open cases: a `bend` check with no clause and a
+`manufacturability` check with no `rules` both passed. The table now closes
+them and two siblings. `bend` needs at least one of `count`, `angle`,
+`inside_radius`, `direction`. `manufacturability.rules` is required. The lists
+`manufacturability.rules`, `parametric.params`, and `view_cone.targets` must
+not be empty (`_Schema.nonempty`). Eight tests in
+`tests/test_requirements_validation.py` cover these; all eight failed before
+the change. No existing test or documented example used any of these forms.

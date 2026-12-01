@@ -513,9 +513,10 @@ def _check_feature_alignment(spatial: dict[str, Any], check: dict[str, Any]) -> 
         }
 
     # Alignment needs a center and an axis on every candidate. An explicit
-    # ``publish_feature`` may omit ``axis`` (the starter design does), and the
-    # inspector keeps that record over the detected one, so name the deficient
-    # feature instead of failing on a bare ``KeyError: 'axis'``.
+    # ``publish_feature`` may omit ``axis`` (the starter design does). The
+    # inspector fills it in when detection confirms the feature (ADR 0066); an
+    # unconfirmed publication still lacks it, so name the deficient feature
+    # instead of failing on a bare ``KeyError: 'axis'``.
     for feature in [*features_a, *features_b]:
         absent = [key for key in ("center", "axis") if _vector3(feature.get(key)) is None]
         if absent:
@@ -1428,7 +1429,8 @@ class _Schema:
 
     ``required`` and ``optional`` map each key to its value kind. ``one_of``
     names keys of which at least one must be present. ``items`` maps a
-    list-valued key to the kind of each of its entries.
+    list-valued key to the kind of each of its entries. ``nonempty`` names
+    list-valued keys whose empty list would leave the check asserting nothing.
     """
 
     def __init__(
@@ -1437,12 +1439,14 @@ class _Schema:
         optional: dict[str, Any] | None = None,
         one_of: tuple[str, ...] = (),
         items: dict[str, Any] | None = None,
+        nonempty: tuple[str, ...] = (),
     ) -> None:
         self.required = required or {}
         # Free-text annotations are accepted everywhere (ADR 0060 decision 6).
         self.optional = {**(optional or {}), "description": "any", "note": "any"}
         self.one_of = one_of
         self.items = items or {}
+        self.nonempty = nonempty
 
     @property
     def allowed(self) -> list[str]:
@@ -1511,6 +1515,7 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
     "view_cone": _Schema(
         required={"apex": "any", "axis": "list", "half_angle_deg": "number", "targets": "list"},
         optional={"occluders": "list?"},
+        nonempty=("targets",),
     ),
     "bend": _Schema(
         optional={
@@ -1520,11 +1525,13 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
             "direction": ("up", "down"),
             "tolerance": "number",
             "object": "string",
-        }
+        },
+        # Without a clause the check compares nothing and would pass.
+        one_of=("count", "angle", "inside_radius", "direction"),
     ),
     "manufacturability": _Schema(
+        required={"rules": "list"},
         optional={
-            "rules": "list",
             "thickness": "number?",
             "material": "any",
             "object": "string",
@@ -1537,11 +1544,13 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
             "blank_width": "number?",
         },
         items={"rules": _DFM_RULE},
+        nonempty=("rules",),
     ),
     "parametric": _Schema(
         required={"params": "list"},
         optional={"checks": "list", "fail_on_range_violation": "bool"},
         items={"params": "mapping", "checks": _SUB_CHECK},
+        nonempty=("params",),
     ),
 }
 
@@ -1606,6 +1615,8 @@ def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list
             continue
         if isinstance(kind, _Schema):
             problems.extend(f"{key}: {nested}" for nested in _schema_problems(entry[key], kind, key))
+        if key in schema.nonempty and not entry[key]:
+            problems.append(f"key {key!r} is an empty list; there is nothing to check")
         if key in schema.items:
             for index, item in enumerate(entry[key]):
                 problems.extend(_item_problems(item, schema.items[key], f"{key}[{index}]"))

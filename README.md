@@ -330,8 +330,8 @@ comparing something:
   `check[<position>]`.
 - Every check is validated against the key table below before it runs
   (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
-  required key, a value of the wrong kind, or none of the "at least one of"
-  keys fails that check with an `error` that names the key, suggests the
+  required key, a value of the wrong kind, an empty list where the table says
+  non-empty, or none of the "at least one of" keys fails that check with an `error` that names the key, suggests the
   closest allowed key, and lists the allowed keys. Sub-checks of a
   `parametric` check are validated before any set runs.
 - A `manufacturability` check that names an unknown rule fails, and so does a
@@ -356,10 +356,10 @@ selectors, `region`, and rule entries). "num" is a number (not a boolean);
 | `interference` | — | `between` (list), `tolerance` (num) | — |
 | `center_of_mass` | — | `target` (str), `expected` (list), `region` (`min`, `max` lists), `tolerance` (num) | `expected`, `region` |
 | `stability` | `support` (list) | `target` (str), `min_margin` (num), `com_height` (num?), `min_tip_angle_deg` (num) | — |
-| `view_cone` | `apex` (point or reference), `axis` (list), `half_angle_deg` (num), `targets` (list) | `occluders` (list?) | — |
-| `bend` | — | `count`, `angle`, `inside_radius`, `tolerance` (num); `direction` (`up`, `down`); `object` (str) | — |
-| `manufacturability` | — | `rules` (list of rule entries), `thickness` (num?), `material` (any), `object`, `kind` (str), `exclude_detected` (bool), `frame` (`flat`, `folded`), `blank_length`, `blank_width` (num?) | — |
-| `parametric` | `params` (list of mappings) | `checks` (list of checks), `fail_on_range_violation` (bool) | — |
+| `view_cone` | `apex` (point or reference), `axis` (list), `half_angle_deg` (num), `targets` (non-empty list) | `occluders` (list?) | — |
+| `bend` | — | `count`, `angle`, `inside_radius`, `tolerance` (num); `direction` (`up`, `down`); `object` (str) | `count`, `angle`, `inside_radius`, `direction` |
+| `manufacturability` | `rules` (non-empty list of rule entries) | `thickness` (num?), `material` (any), `object`, `kind` (str), `exclude_detected` (bool), `frame` (`flat`, `folded`), `blank_length`, `blank_width` (num?) | — |
+| `parametric` | `params` (non-empty list of mappings) | `checks` (list of checks), `fail_on_range_violation` (bool) | — |
 
 A selector takes `id`, `kind`, and `source_object` (all str). A
 `manufacturability` rule entry takes `rule` (required), `min` (num?),
