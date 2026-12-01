@@ -13,6 +13,7 @@ import struct
 from typing import Any, Iterable
 
 from cadx.files import read_json, write_json
+from cadx.shared import resolve_export_path
 
 
 VIEWPORTS = {
@@ -185,23 +186,6 @@ def _draw_with_pillow(
     return contact_panels
 
 
-def _resolve_export_path(run_dir: Path, export_path: str) -> Path:
-    """Resolve export paths saved in diagnostics from either cwd or run dir.
-
-    Older diagnostics may contain relative paths such as
-    ``artifacts/runs/0001/box.step``. Rendering is often invoked with an
-    absolute run directory, so the resolver tries the recorded path first and
-    then falls back to a same-directory filename lookup.
-    """
-
-    path = Path(export_path)
-    if path.exists():
-        return path
-    if path.is_absolute():
-        return path
-    return run_dir / path.name
-
-
 def _step_exports(run_dir: Path) -> list[dict[str, Any]]:
     """Return STEP exports from diagnostics, normalized to local paths."""
 
@@ -212,7 +196,7 @@ def _step_exports(run_dir: Path) -> list[dict[str, Any]]:
     exports: list[dict[str, Any]] = []
     for export in diagnostics.get("exports", []):
         if export.get("format") == "step":
-            exports.append({**export, "path": str(_resolve_export_path(run_dir, export["path"]))})
+            exports.append({**export, "path": str(resolve_export_path(run_dir, export["path"]))})
     return exports
 
 
@@ -226,7 +210,7 @@ def _stl_exports(run_dir: Path) -> list[dict[str, Any]]:
     exports: list[dict[str, Any]] = []
     for export in diagnostics.get("exports", []):
         if export.get("format") == "stl":
-            exports.append({**export, "path": str(_resolve_export_path(run_dir, export["path"]))})
+            exports.append({**export, "path": str(resolve_export_path(run_dir, export["path"]))})
     return exports
 
 
