@@ -111,7 +111,9 @@ _PART_META_HINTS: tuple[tuple[str, str | None], ...] = (
 
 # Base polymers that take a filler. In "glass-filled nylon" or "GF30 nylon"
 # the filler words describe reinforcement, not the look, so the polymer's
-# preset wins over "glass"/"carbon".
+# preset wins over "glass"/"carbon". Polycarbonate is the exception: its own
+# hint is the translucent "glass" preset, and a filler makes it opaque, so a
+# filled polycarbonate has no preset.
 _FILLABLE_POLYMERS = ("nylon", "abs", "pla", "polycarbonate")
 _FILLER_MARKER = re.compile(r"filled|reinforced|(gf|cf)\d*")
 
@@ -164,7 +166,8 @@ def material_for_part_meta(material: Any) -> str | None:
     if any(_FILLER_MARKER.fullmatch(token) for token in tokens):
         for polymer in _FILLABLE_POLYMERS:
             if polymer in tokens:
-                return dict(_PART_META_HINTS)[polymer]
+                preset = dict(_PART_META_HINTS)[polymer]
+                return None if preset == "glass" else preset
     for hint, preset in _PART_META_HINTS:
         if hint in tokens:
             return preset

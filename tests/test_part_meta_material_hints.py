@@ -77,3 +77,11 @@ def test_short_hints_do_not_match_inside_other_words(material):
 def test_non_string_material_has_no_hint():
     assert material_for_part_meta(None) is None
     assert material_for_part_meta(42) is None
+
+
+@pytest.mark.parametrize("material", ["glass-filled polycarbonate", "PC GF20 polycarbonate", "carbon filled polycarbonate"])
+def test_filled_polycarbonate_is_not_rendered_as_translucent_glass(material):
+    # Unfilled polycarbonate is clear, so its hint is the "glass" preset. A
+    # filler makes it opaque, and no opaque preset is implied by the name.
+    assert material_for_part_meta(material) is None
+    assert material_for_part_meta("polycarbonate") == "glass"
