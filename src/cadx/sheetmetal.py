@@ -29,8 +29,10 @@ an assembly author is never surprised by the half-width offset D-024 reported.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from math import atan2, cos, degrees, pi, radians, sin
+from math import atan2, ceil, cos, degrees, isfinite, pi, radians, sin
+from numbers import Real
 from typing import Any
 
 
@@ -75,6 +77,63 @@ def _bend_allowance(angle_deg: float, inside_radius: float, k_factor: float, thi
     """
 
     return (pi / 180.0) * angle_deg * (inside_radius + k_factor * thickness)
+
+
+# ADR 0064: the shortest inside-fibre arc (mm) the folded model accepts. OCCT's
+# trace fails or self-intersects below about 1e-4 mm; this keeps a 100x margin
+# and is far below any fabrication tolerance.
+MIN_INSIDE_ARC_MM = 0.01
+
+
+def _bend_number(index: int, spec: Any, key: str) -> float:
+    """Read one required bend value as a finite float, naming the key on failure."""
+
+    if key not in spec:
+        raise ValueError(f"bend {index}: missing key {key!r}")
+    value = spec[key]
+    # bool is an int subclass but is never a size or an angle.
+    if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value):
+        raise ValueError(f"bend {index}: {key!r} must be a finite number, got {value!r}")
+    return float(value)
+
+
+def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, float, float, str]:
+    """Return ``(angle_deg, inside_radius, k_factor, direction)`` for one bend spec.
+
+    Raises ``ValueError`` naming bend ``index`` for any bend the ADR 0034 folded
+    model cannot build as a valid solid (ADR 0064). The folded solid's inside
+    fibre has radius ``inside_radius + (k_factor - 0.5) * thickness``, not
+    ``inside_radius``, so the limit depends on all three values and the angle.
+    """
+
+    if not isinstance(spec, Mapping):
+        raise ValueError(f"bend {index}: expected a mapping of bend keys, got {spec!r}")
+    direction = spec.get("direction", "up")
+    if direction not in ("up", "down"):
+        raise ValueError(f"bend {index}: direction must be 'up' or 'down', got {direction!r}")
+    angle_deg = _bend_number(index, spec, "angle_deg")
+    inside_radius = _bend_number(index, spec, "inside_radius")
+    k_factor = _bend_number(index, spec, "k_factor")
+    # Past 180 degrees the second leg turns back into the first; whether it
+    # collides depends on leg length, and no press brake forms past a hem.
+    if not 0.0 < angle_deg <= 180.0:
+        raise ValueError(f"bend {index}: angle_deg must satisfy 0 < angle_deg <= 180, got {angle_deg:g}")
+    if inside_radius < 0.0:
+        raise ValueError(f"bend {index}: inside_radius must be >= 0, got {inside_radius:g}")
+    inside_fibre = inside_radius + (k_factor - 0.5) * thickness
+    if inside_fibre * radians(angle_deg) < MIN_INSIDE_ARC_MM:
+        smallest = (0.5 - k_factor) * thickness + MIN_INSIDE_ARC_MM / radians(angle_deg)
+        # Positive because inside_radius >= 0 failed the rule. Round up so the
+        # printed value itself passes.
+        smallest = ceil(smallest * 1000.0) / 1000.0
+        raise ValueError(
+            f"bend {index}: inside_radius {inside_radius:g} mm with k_factor {k_factor:g}, "
+            f"thickness {thickness:g} mm, and angle_deg {angle_deg:g} gives the folded solid an "
+            f"inside-fibre radius of {inside_fibre:.4g} mm (inside_radius + (k_factor - 0.5) * "
+            f"thickness), too small to build a valid solid; use inside_radius >= {smallest:.3f} mm "
+            "or a larger k_factor"
+        )
+    return angle_deg, inside_radius, k_factor, direction
 
 
 def _folded_profile(
@@ -325,9 +384,22 @@ def bend_chain(
 ) -> SheetMetalPart:
     """Model an ordered flange/bend chain as ONE flat blank + folded solid.
 
-    ``flanges`` is an ordered list of ``N`` outside flange lengths (mm); ``bends``
-    is a list of ``N-1`` bend descriptions, each a dict with keys ``angle_deg``,
-    ``inside_radius``, ``k_factor``, and ``direction`` (``"up"`` or ``"down"``).
+    ``flanges`` is an ordered list of ``N`` straight-leg lengths (mm): the flat
+    run of each leg, excluding the bend arcs. Each folded leg keeps that length
+    and the bend arc is added at the corner, so a single 90 degree bend folds to
+    the bounding box ``(flanges[0] + rho + t/2, width, flanges[1] + rho + t/2)``
+    with ``rho = inside_radius + k_factor * t``. ``bends`` is a list of ``N-1``
+    bend descriptions, each a dict with keys ``angle_deg`` (``0 < angle_deg <=
+    180``), ``inside_radius`` (mm, ``>= 0``), ``k_factor``, and optional
+    ``direction`` (``"up"``, the default, or ``"down"``).
+
+    Raises ``ValueError`` naming the bend index for a missing or non-numeric key,
+    an angle out of range, or a bend the folded model cannot build as a valid
+    solid: one whose inside-fibre arc ``(inside_radius + (k_factor - 0.5) * t) *
+    radians(angle_deg)`` is under ``MIN_INSIDE_ARC_MM``; the message gives the
+    smallest inside radius that works (ADR 0064). Also raises ``ValueError``
+    rather than return a folded solid the kernel reports invalid, for example
+    from a zero-length leg or legs that cross after folding.
 
     The developed length is ``sum(flanges) + sum(BA_j)``: the single blank is
     longer than the sum of the flange lengths by the sum of the bend allowances,
@@ -374,13 +446,8 @@ def bend_chain(
     radii: list[float] = []
     k_factors: list[float] = []
     allowances: list[float] = []
-    for spec in bends:
-        direction = spec.get("direction", "up")
-        if direction not in ("up", "down"):
-            raise ValueError(f"direction must be 'up' or 'down', got {direction!r}")
-        angle_deg = float(spec["angle_deg"])
-        inside_radius = float(spec["inside_radius"])
-        k_factor = float(spec["k_factor"])
+    for index, spec in enumerate(bends):
+        angle_deg, inside_radius, k_factor, direction = _validate_bend(index, spec, thickness)
         angles_deg.append(angle_deg)
         directions.append(direction)
         radii.append(inside_radius)
@@ -444,17 +511,30 @@ def bend_chain(
             }
         )
 
-    folded = _folded_profile(
-        flanges,
-        angles_deg,
-        directions,
-        radii,
-        k_factors,
-        thickness=thickness,
-        width=width,
-        holes=resolved_holes,
-        center_width=center_width,
-    )
+    # ADR 0064 backstop: the per-bend rule cannot see chain-level defects (a
+    # zero-length leg, legs that cross after folding), so never return a solid
+    # the kernel rejected or reports invalid.
+    invalid_reason = "the kernel reports is_valid False"
+    try:
+        folded = _folded_profile(
+            flanges,
+            angles_deg,
+            directions,
+            radii,
+            k_factors,
+            thickness=thickness,
+            width=width,
+            holes=resolved_holes,
+            center_width=center_width,
+        )
+    except Exception as exc:  # OCCT raises its own exception types, not ValueError
+        folded = None
+        invalid_reason = f"the kernel failed: {type(exc).__name__}: {exc}"
+    if folded is None or not folded.is_valid:
+        raise ValueError(
+            f"the folded solid for flanges {list(flanges)} is not a valid solid ({invalid_reason}); "
+            "check for a zero-length leg or legs that cross each other after folding"
+        )
 
     return SheetMetalPart(
         developed_length=developed_length,
@@ -483,7 +563,8 @@ def bend(
 ) -> SheetMetalPart:
     """Model a two-flange (one-bend) sheet-metal strip.
 
-    ``flange_a``/``flange_b`` are the outside flange lengths in mm, ``width`` is
+    ``flange_a``/``flange_b`` are the straight-leg lengths in mm (see
+    :func:`bend_chain` for the folded bounding box and the errors), ``width`` is
     the part width across the bend, and the remaining keywords are the bend
     parameters. ``direction`` is ``"up"`` or ``"down"`` and sets the fold sense of
     the folded solid and the bend-table note.

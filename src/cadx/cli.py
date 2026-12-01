@@ -155,7 +155,12 @@ def _dispatch(args: argparse.Namespace) -> int:
         _print(payload)
         return 0 if payload["status"] == "pass" else 1
     if args.command == "compare":
-        _print(compare_runs(args.left_run_dir, args.right_run_dir))
+        try:
+            payload = compare_runs(args.left_run_dir, args.right_run_dir)
+        except ValueError as exc:
+            _print({"status": "error", "message": str(exc)})
+            return 2
+        _print(payload)
         return 0
     if args.command == "bom":
         _print(build_bom(args.run_dir))
