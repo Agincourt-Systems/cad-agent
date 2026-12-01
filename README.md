@@ -18,9 +18,10 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0057 are implemented and
+  requirement check types listed below. ADRs 0001–0066 are implemented and
   merged.
-- In progress: none. No ADR is active.
+- In progress: ADR 0067 (module layout: split `runner.py`, rename
+  `cadx/publish.py`) and ADR 0068 (fast suite, `ruff`, `mypy`).
 - Broken or missing: the `symmetry` and `visual` check types raise
   `ValueError` (specified, not implemented). Proposals are in `LOG.md`.
 
@@ -31,8 +32,8 @@ stable.
 - Fast suite: `python3 -m pytest tests/test_<area>.py` for the files that
   cover the change. The repo has no slow-test marker yet, so there is no
   smaller whole-repo suite.
-- Full suite (gate before merge): `python3 -m pytest tests/`. 356 tests, about
-  11 minutes on an idle fjord (41 minutes when other jobs load the machine). Do
+- Full suite (gate before merge): `python3 -m pytest tests/`. 846 tests, about
+  12 minutes on fjord with two other test jobs running. Do
   not add `-q`: `addopts` in `pyproject.toml` already
   sets it, and a second one suppresses the `N passed` result line that makes
   the run readable as a gate.

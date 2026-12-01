@@ -812,3 +812,90 @@ Proposals (not implemented; each changes behavior or structure):
 19. Labels are used as file names without validation; a label containing `/`
     produces `export_failed` warnings and `..` writes outside the run
     directory.
+
+## 2026-12-01 — Review proposals 1–15 and 19 implemented (ADRs 0058–0066)
+
+The user asked for all 19 proposals from the 2026-11-24 review, built by Opus
+5.5 sub-agents. Wave one ran five agents in separate worktrees, grouped so no
+two edited the same module. Each wrote its ADR first, worked red-green, and
+committed locally; the coordinator (Claude) read every source diff, merged,
+and ran the suite. Wave two (proposals 16–18) is recorded in the next entry.
+
+| Proposal | ADR / branch | Result |
+|---|---|---|
+| 2 | 0058 `opus/adr-0058-parametric-overlay` | A parametric set overlays the run's parameters (`params.resolved.yaml`). The record gains `base_params`. A run directory without recorded parameters runs the set alone and carries a `warning`. |
+| 10, 11, 12 | 0059 `opus/adr-0059-check-expressiveness` | `interference` records `method` and, on fallback, `fallback_reason` and `objects_without_step`. `feature_count` and `feature_dimension` accept `equals`/`min`/`max` and one shared selector. `bend` accepts `object: obj.<label>`. |
+| 1 | 0060 `opus/adr-0060-requirements-validation` | `evaluate._CHECK_SCHEMAS` is the per-type key table; `_validate_check` runs inside the per-check boundary. Unknown key, missing key, wrong kind, or an empty check fails that check and names the key. Five scattered guards were removed. |
+| 3, 4, 19 | 0061 `opus/adr-0061-input-exit-contract` | An explicit `--params` must exist; a params file must be a YAML mapping. `cadx evaluate` exits 1 on a failed check. Labels must match `[A-Za-z0-9_][A-Za-z0-9_-]*`, at most 128 characters. |
+| 6, loop half of 5 | 0062 `opus/adr-0062-loop-robustness` | `cadx loop` hands a failed run to the agent (`CADX_RUN_STATUS`, `CADX_DIAGNOSTICS_PATH`), records a render exception as a warning, and kills the agent's process group after `--agent-timeout-seconds` (default 1800, 0 disables). |
+| renderer half of 5 | 0063 `opus/adr-0063-render-view-isolation` | Each view, section, raster, and shot is guarded; a failure yields a `render_view_failed` warning. `render` and `shots` return `error` (exit 1) only when every output failed. |
+| 14, 15 | `opus/fix-render-overlay-and-material-hints` | Translucent facets composite over their pixel box only: 2.50 s to 0.32 s on a 2,304-facet scene, byte-identical output. Material hints match whole words; a filled polymer takes its base polymer's preset. |
+| 7 | 0064 `opus/adr-0064-sheet-metal-bend-validity` | `bend_chain` rejects a bend whose inside-fibre arc is under 0.01 mm, an angle outside (0, 180], and non-numeric keys, naming the bend and the smallest working radius. An invalid folded solid raises. Docstrings say "straight-leg lengths". |
+| 13 | 0065 `opus/adr-0065-compare-added-removed` | `cadx compare` adds objects added/removed, per-object metric deltas, feature and check changes, and `summary.identical`. Old keys are unchanged. |
+| 8, 9 | 0066 `opus/adr-0066-feature-classification-merge` | Detected cylinders carry `convex`; concave is `cylindrical_hole` at any depth, and `through` means open at both ends (probed). A confirmed publication gains the detected facts it lacks, listed in `detected_fields`. The DFM hole rules no longer measure bosses. |
+
+Coordinator changes after review, each red-green on its own branch:
+
+- `claude/fix-filled-polycarbonate-hint`: the filled-polymer rule returned the
+  base polymer's preset, which for polycarbonate is translucent `glass`. A
+  filled polycarbonate now has no preset.
+- `claude/adr-0061-label-hyphen-digit`: the agent's label rule was the
+  strictest that nothing in use violated (`[A-Za-z][A-Za-z0-9_]*`), which is
+  what the brief asked for and was the wrong brief. Hyphens and a leading
+  digit or underscore are safe as file names and in `obj.<label>`, so the
+  rule was widened before it shipped. `motor-mount` and `2020_rail` were run,
+  exported, and evaluated through the CLI.
+- `claude/adr-0060-close-vacuous-bend-dfm`: a `bend` check with no clause and
+  a `manufacturability` check with no `rules` still passed. Both now fail,
+  and so does an empty `rules`, `params`, or `view_cone.targets` list.
+- `claude/fix-wave1-merge-test`: the only cross-branch failure. The ADR 0066
+  starter test asserted exit 0 from a `cadx evaluate` whose one check fails
+  by design, which ADR 0061 turned into exit 1.
+
+Behavior changes a user of earlier versions will notice:
+
+- `cadx evaluate` exits 1 when a check fails (48 existing tests asserted 0).
+- A requirement key the evaluator does not know now fails its check.
+- A blind hole is `cylindrical_hole` with `through: false` and `depth`, not
+  `cylindrical_boss`. A shaft that spans the part is `cylindrical_boss`, not
+  `cylindrical_hole`. Auto feature ids are numbered per kind, so some
+  renumber. `cadx bom` hole counts include blind holes.
+- A sweep set that omits a parameter now runs at the run's value, not the
+  design's default.
+- `cadx loop` no longer stops at the first failed run when an agent command
+  is given.
+
+Gate: `1 failed, 845 passed in 739.44s` on the merge (the failure is the
+cross-branch test above; it passes after its fix, 846 in total). Master before
+the wave: 356.
+
+Dead end worth keeping: cropping the translucent overlay and drawing the
+polygon shifted into it is not pixel-identical, because PIL's polygon fill is
+not translation-invariant (6 of 2,304 facets differed by one pixel). The fix
+draws at absolute coordinates into one reused scratch overlay and composites
+only the facet's box.
+
+Found by the agents, out of scope, not fixed (proposals):
+
+1. `evaluate_run` does not check that `--requirements` exists (traceback
+   path, exit 1), and an empty requirements file gives zero checks and
+   `pass`. The top-level keys of a requirements file are not validated.
+2. `docs/specs/agentic-cad-harness-spec.md` has an example
+   `manufacturability` check with a top-level `rule:` and the unimplemented
+   type `assembly_clearance`.
+3. `cadx compare` pairs features by id. Detected ids are numbered in
+   detection order, so adding a part can show renumbered features as removed
+   plus added. Matching by geometry would fix it (deferred in ADR 0065).
+4. When `_write_projection_svg` returns False for an empty shape, a stale SVG
+   from an earlier render stays in `views/`.
+5. `_render_shaded` with a canvas under 96 px in either dimension computes a
+   negative fit scale and mirrors the image.
+6. Conical faces (a countersink cone) are not detected as features.
+7. The ADR 0058 overlay is shallow: a set that names a mapping-valued
+   parameter replaces the whole mapping.
+8. A `--params` file deleted by the agent in mid-loop raises out of
+   `cadx loop` as a CLI error instead of going to the agent as a failed run.
+9. Sheet metal: drawing the folded solid at the true inside radius would
+   remove the ADR 0064 limit, and would move every bent design by
+   `(0.5 - k) * t` per corner (deferred in ADR 0064).
+
