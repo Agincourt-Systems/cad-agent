@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from cadx.files import read_json, write_json
+from cadx.shared import resolve_export_path
 
 
 # Fixed column order so ``bom.csv`` is byte-stable across runs and platforms.
@@ -38,20 +39,11 @@ _COLUMNS = (
 )
 
 
-def _resolve_export_path(run_dir: Path, export_path: str) -> Path:
-    """Resolve a recorded export path from the current process."""
-
-    path = Path(export_path)
-    if path.exists() or path.is_absolute():
-        return path
-    return run_dir / path.name
-
-
 def _step_index(diagnostics: dict[str, Any], run_dir: Path) -> dict[str, Path]:
     """Map published labels to their STEP export paths."""
 
     return {
-        export["label"]: _resolve_export_path(run_dir, export["path"])
+        export["label"]: resolve_export_path(run_dir, export["path"])
         for export in diagnostics.get("exports", [])
         if export.get("format") == "step"
     }

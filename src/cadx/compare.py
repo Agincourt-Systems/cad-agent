@@ -42,7 +42,7 @@ _SCALAR_METRICS = (
 )
 
 
-def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _object_index_by_id(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Return objects keyed by their stable object id."""
 
     return {obj["id"]: obj for obj in spatial.get("objects", [])}
@@ -188,8 +188,8 @@ def compare_runs(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any]:
 
     left = _read_spatial(left_run_dir)
     right = _read_spatial(right_run_dir)
-    left_objects = _object_index(left)
-    right_objects = _object_index(right)
+    left_objects = _object_index_by_id(left)
+    right_objects = _object_index_by_id(right)
 
     object_changes: dict[str, dict[str, Any]] = {}
     objects_changed = 0

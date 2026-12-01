@@ -25,6 +25,8 @@ from __future__ import annotations
 from math import sqrt
 from typing import Any
 
+from cadx.shared import object_index, point_segment_distance
+
 
 # Default rule limits as a multiple of material thickness.
 #
@@ -54,10 +56,6 @@ DEFAULT_FACTORS = {
 # so it is not among them; a blind hole is a ``cylindrical_hole`` (ADR 0066).
 _HOLE = "cylindrical_hole"
 _EDGE_KINDS = {_HOLE, "slot"}
-
-
-def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {obj["label"]: obj for obj in spatial.get("objects", [])}
 
 
 def _owning_object(index: dict[str, dict[str, Any]], feature: dict[str, Any]) -> dict[str, Any] | None:
@@ -231,19 +229,6 @@ def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | N
         return None
     distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b)))
     return distance - _half_extent(feature_a) - _half_extent(feature_b)
-
-
-def _point_segment_distance(point: list[float], start: list[float], end: list[float]) -> float:
-    """Shortest distance from a 2D point to a 2D segment."""
-
-    px, py = point[0], point[1]
-    ax, ay = start[0], start[1]
-    bx, by = end[0], end[1]
-    dx, dy = bx - ax, by - ay
-    if dx == 0 and dy == 0:
-        return sqrt((px - ax) ** 2 + (py - ay) ** 2)
-    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
-    return sqrt((px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2)
 
 
 def _violation(rule: str, features: list[str], observed: float, limit: float) -> dict[str, Any]:
@@ -479,7 +464,7 @@ def _rule_hole_to_bend(rule, features, index, check):
             if hole.get("source_object") != bend.get("source_object"):
                 continue
             line = bend["line"]
-            distance = _point_segment_distance(center, line[0], line[1]) - _half_extent(hole)
+            distance = point_segment_distance(center, line[0], line[1]) - _half_extent(hole)
             limit = _limit(rule, _resolve_thickness(check, _owning_object(index, hole)))
             if limit is None:
                 continue
@@ -488,7 +473,7 @@ def _rule_hole_to_bend(rule, features, index, check):
     return violations
 
 
-_RULES = {
+RULES = {
     "min_hole_diameter": lambda rule, features, index, check: _rule_min_size(
         rule, features, index, check, _HOLE, "diameter"
     ),
@@ -509,7 +494,7 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     Optional ``object``/``kind`` filter the features considered. Each rule entry
     (`{rule, min?, factor?, severity?}`) produces zero or more violations; a
     ``severity: warn`` rule surfaces in ``warnings`` without failing the check.
-    A rule entry whose ``rule`` is not a key of ``_RULES`` fails the check with
+    A rule entry whose ``rule`` is not a key of ``RULES`` fails the check with
     an ``error`` naming it; the known rules in the same check still run.
 
     ADR 0051 (D-029): ``exclude_detected: true`` drops every auto-detected feature
@@ -521,7 +506,7 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     suppression to gate on). With the key absent, behavior is byte-identical.
     """
 
-    index = _object_index(spatial)
+    index = object_index(spatial)
     object_filter = check.get("object")
     kind_filter = check.get("kind")
     exclude_detected = bool(check.get("exclude_detected"))
@@ -551,7 +536,7 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     unknown: list[Any] = []
     for rule in check.get("rules", []):
         name = rule.get("rule") if isinstance(rule, dict) else None
-        evaluator = _RULES.get(name) if isinstance(name, str) else None
+        evaluator = RULES.get(name) if isinstance(name, str) else None
         if evaluator is None:
             # A rule the evaluator does not know (most often a typo) must not be
             # skipped: the check would pass with that rule never applied.
@@ -572,5 +557,5 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
         "warnings": warnings,
     }
     if unknown:
-        result["error"] = f"unknown rule(s) {unknown!r}; expected one of {sorted(_RULES)}"
+        result["error"] = f"unknown rule(s) {unknown!r}; expected one of {sorted(RULES)}"
     return result

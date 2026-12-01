@@ -301,14 +301,14 @@ def publish_sheet_metal(
     ``part`` is a :class:`cadx.sheetmetal.SheetMetalPart`. Its folded solid is
     stored as the published object so the existing STEP/STL/GLB exports and
     spatial checks see the assembled pose, while its flat pattern, bend lines, and
-    bend table travel under an internal ``flat`` key that the runner consumes to
-    emit the combined cut+bend DXF and the ``bends.json`` bend table. The internal
+    bend table travel under an internal ``flat`` key that ``cadx.exports`` consumes
+    to emit the combined cut+bend DXF and the ``bends.json`` bend table. The internal
     ``flat`` key also makes auto-flatten (ADR 0013) skip this entry, so the bend
     DXF is never overwritten by a naive flatten of the folded solid.
 
     ADR 0041 (deficiency D-020): ``placement`` and ``mate`` accept exactly what
     :func:`publish` accepts, and are recorded on the published entry so the
-    runner's mate resolution and placement normalization (ADR 0038 semantics)
+    mate resolution (``cadx.placement``) and record normalization (ADR 0038 semantics)
     treat a folded sheet part identically to a plain part — a clevis is a folded
     sheet part and must be a revolute-mate child through the public API. The two
     are mutually exclusive (a part cannot have both a hand-computed and a derived
@@ -556,7 +556,7 @@ def snapshot_registry() -> dict[str, Any]:
         if entry.get("flat") is not None:
             snapshot_entry["flat"] = entry["flat"]
         # Mate specs may contain build123d Locations, carried by reference
-        # like placements; the runner resolves them into placements.
+        # like placements; cadx.placement resolves them into placements.
         if entry.get("mate") is not None:
             snapshot_entry["mate"] = entry["mate"]
         published.append(snapshot_entry)

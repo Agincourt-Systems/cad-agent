@@ -41,9 +41,9 @@ def parse_stdout_json(result: subprocess.CompletedProcess) -> dict:
 
 def _apply():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _apply_material_density
+    from cadx.mass import apply_material_density
 
-    return _apply_material_density
+    return apply_material_density
 
 
 # --------------------------------------------------------------------------

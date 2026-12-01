@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from cadx.files import read_json, write_json
+from cadx.shared import resolve_export_path, vector_from
 
 
 # Maximum size and position mismatch, in model units (mm), for an explicit
@@ -67,37 +68,18 @@ def _with_bbox_size(obj: dict[str, Any]) -> dict[str, Any]:
     return obj
 
 
-def _vector_from(value: Any) -> list[float]:
-    """Convert build123d vector-like values to JSON-safe coordinates."""
-
-    if isinstance(value, (list, tuple)):
-        return [float(value[0]), float(value[1]), float(value[2])]
-    return [float(value.X), float(value.Y), float(value.Z)]
-
-
 def _bbox_dict(raw: Any) -> dict[str, list[float]]:
     """Normalize a build123d bounding box object."""
 
     min_value = raw.min() if callable(getattr(raw, "min", None)) else raw.min
     max_value = raw.max() if callable(getattr(raw, "max", None)) else raw.max
-    minimum = _vector_from(min_value)
-    maximum = _vector_from(max_value)
+    minimum = vector_from(min_value)
+    maximum = vector_from(max_value)
     return {
         "min": minimum,
         "max": maximum,
         "size": [max_v - min_v for min_v, max_v in zip(minimum, maximum)],
     }
-
-
-def _resolve_export_path(run_dir: Path, export_path: str) -> Path:
-    """Resolve export paths saved by earlier run versions."""
-
-    path = Path(export_path)
-    if path.exists():
-        return path
-    if path.is_absolute():
-        return path
-    return run_dir / path.name
 
 
 def _step_exports(diagnostics: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
@@ -109,7 +91,7 @@ def _step_exports(diagnostics: dict[str, Any], run_dir: Path) -> list[dict[str, 
     """
 
     return [
-        {**export, "path": str(_resolve_export_path(run_dir, export["path"]))}
+        {**export, "path": str(resolve_export_path(run_dir, export["path"]))}
         for export in diagnostics.get("exports", [])
         if export.get("format") == "step" and not export.get("assembly")
     ]
@@ -193,9 +175,9 @@ def _is_convex(face: Any, axis: list[float]) -> bool:
     axis in a hole.
     """
 
-    point = _vector_from(face.position_at(0.5, 0.5))
-    normal = _vector_from(face.normal_at(0.5, 0.5))
-    origin = _vector_from(face.axis_of_rotation.position)
+    point = vector_from(face.position_at(0.5, 0.5))
+    normal = vector_from(face.normal_at(0.5, 0.5))
+    origin = vector_from(face.axis_of_rotation.position)
     unit = _unit(axis)
     offset = [p - o for p, o in zip(point, origin)]
     along = _dot(offset, unit)
@@ -262,7 +244,7 @@ def _plane_feature(face: Any, label: str, index: int) -> dict[str, Any]:
 
     bbox = _bbox_dict(face.bounding_box())
     try:
-        normal = _vector_from(face.normal_at())
+        normal = vector_from(face.normal_at())
     except Exception:
         normal = [0.0, 0.0, 0.0]
     return {
@@ -424,7 +406,7 @@ def _detected_topology_features(
         if not geom_type.endswith("CYLINDER"):
             continue
 
-        axis = _vector_from(face.axis_of_rotation.direction)
+        axis = vector_from(face.axis_of_rotation.direction)
         axis_index = _dominant_axis(axis)
         radius = float(face.radius)
         # A full cylinder spans one diameter across its axis: a bounding-box
@@ -447,8 +429,8 @@ def _detected_topology_features(
             face_bbox = _bbox_dict(frame.to_local_coords(face).bounding_box())
             extent = face_bbox["size"][2]
             full_cylinder = _is_full_cylindrical_face(face_bbox, radius, 2)
-            full_center = _vector_from(frame.from_local_coords(Vector(*_center_from_bbox(face_bbox))))
-        center = full_center if full_cylinder else _vector_from(face.center())
+            full_center = vector_from(frame.from_local_coords(Vector(*_center_from_bbox(face_bbox))))
+        center = full_center if full_cylinder else vector_from(face.center())
         if full_cylinder:
             # ADR 0066: the side the material is on decides hole or boss, and
             # a hole is through when both of its ends are open.
@@ -482,7 +464,7 @@ def _detected_topology_features(
                     "axis": axis,
                     # Position of a point on the axis of rotation LINE, used to tell
                     # concentric bend-arc faces (same line) from displaced slot ends.
-                    "axis_pos": _vector_from(face.axis_of_rotation.position),
+                    "axis_pos": vector_from(face.axis_of_rotation.position),
                     "axis_index": axis_index,
                     "radius": radius,
                     "through": extent > 1e-5,

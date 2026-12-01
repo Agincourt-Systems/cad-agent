@@ -15,17 +15,12 @@ from typing import Any
 
 import yaml
 
-from cadx.dfm import _RULES, evaluate_manufacturability
+from cadx.dfm import RULES, evaluate_manufacturability
 from cadx.files import read_json, write_json, write_yaml
+from cadx.shared import object_index, point_segment_distance, resolve_export_path
 
 
 AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
-
-
-def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Index objects by labels used in requirement target paths."""
-
-    return {obj["label"]: obj for obj in spatial.get("objects", [])}
 
 
 def _within_tolerance(observed: float, expected: float, tolerance: float) -> bool:
@@ -80,7 +75,7 @@ def _resolve_dimension(spatial: dict[str, Any], target: str) -> Any:
     if len(parts) < 3 or parts[0] != "obj":
         raise ValueError(f"unsupported dimension target {target!r}")
 
-    objects = _object_index(spatial)
+    objects = object_index(spatial)
     current: Any = objects[parts[1]]
     for part in parts[2:]:
         if isinstance(current, list) and part in AXIS_INDEX:
@@ -222,7 +217,7 @@ def _check_clearance(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     """
 
     left_ref, right_ref = check["between"]
-    objects = _object_index(spatial)
+    objects = object_index(spatial)
     problems = []
     for ref in (left_ref, right_ref):
         try:
@@ -266,23 +261,12 @@ def _label_from_ref(ref: str) -> str:
     return ref.split(".", 1)[1]
 
 
-def _resolve_export_path(run_dir: Path, export_path: str) -> Path:
-    """Resolve a diagnostics export path from the current process."""
-
-    path = Path(export_path)
-    if path.exists():
-        return path
-    if path.is_absolute():
-        return path
-    return run_dir / path.name
-
-
 def _step_export_index(run_dir: Path) -> dict[str, Path]:
     """Map published object labels to STEP export paths."""
 
     diagnostics = read_json(run_dir / "diagnostics.json")
     return {
-        export["label"]: _resolve_export_path(run_dir, export["path"])
+        export["label"]: resolve_export_path(run_dir, export["path"])
         for export in diagnostics.get("exports", [])
         if export.get("format") == "step"
     }
@@ -599,7 +583,7 @@ def _interference_objects(
     objects = spatial.get("objects", [])
     if "between" not in check:
         return objects, None
-    index = _object_index(spatial)
+    index = object_index(spatial)
     selected: list[dict[str, Any]] = []
     for ref in check["between"]:
         try:
@@ -809,21 +793,6 @@ def _point_in_polygon(point: list[float], polygon: list[list[float]]) -> bool:
     return inside
 
 
-def _point_segment_distance(point: list[float], start: list[float], end: list[float]) -> float:
-    """Shortest distance from a point to a 2D line segment."""
-
-    px, py = point[0], point[1]
-    ax, ay = start[0], start[1]
-    bx, by = end[0], end[1]
-    dx, dy = bx - ax, by - ay
-    if dx == 0 and dy == 0:
-        return sqrt((px - ax) ** 2 + (py - ay) ** 2)
-    t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
-    t = max(0.0, min(1.0, t))
-    cx, cy = ax + t * dx, ay + t * dy
-    return sqrt((px - cx) ** 2 + (py - cy) ** 2)
-
-
 def _signed_margin(point: list[float], polygon: list[list[float]]) -> float:
     """Signed distance from ``point`` to the polygon boundary, positive inside.
 
@@ -836,9 +805,9 @@ def _signed_margin(point: list[float], polygon: list[list[float]]) -> float:
     if len(polygon) == 1:
         return -sqrt((point[0] - polygon[0][0]) ** 2 + (point[1] - polygon[0][1]) ** 2)
     if len(polygon) == 2:
-        return -_point_segment_distance(point, polygon[0], polygon[1])
+        return -point_segment_distance(point, polygon[0], polygon[1])
     distance = min(
-        _point_segment_distance(point, polygon[index], polygon[(index + 1) % len(polygon)])
+        point_segment_distance(point, polygon[index], polygon[(index + 1) % len(polygon)])
         for index in range(len(polygon))
     )
     return distance if _point_in_polygon(point, polygon) else -distance
@@ -904,7 +873,7 @@ def _check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | 
             label = _label_from_ref(ref)
         except (ValueError, AttributeError):
             label = None
-        if label is None or label not in _object_index(spatial or {}):
+        if label is None or label not in object_index(spatial or {}):
             return {
                 "id": check["id"],
                 "type": "bend",
@@ -1158,7 +1127,7 @@ def _resolve_point(spatial: dict[str, Any], spec: Any) -> tuple[list[float] | No
         # "center" must be empty or exactly "bbox".
         parts = spec.split(".")
         if len(parts) >= 2 and parts[0] == "obj" and parts[-1] == "center" and parts[2:-1] in ([], ["bbox"]):
-            obj = _object_index(spatial).get(parts[1])
+            obj = object_index(spatial).get(parts[1])
             if obj is None:
                 return None, f"no object {spec!r}"
             bbox = obj.get("bbox")
@@ -1270,7 +1239,7 @@ def _view_cone_target_points(
     if isinstance(target, str):
         if not target.startswith("obj."):
             return None, f"unsupported target {target!r}; expected obj.<label> or a point"
-        obj = _object_index(spatial).get(target.split(".", 1)[1])
+        obj = object_index(spatial).get(target.split(".", 1)[1])
         if obj is None:
             return None, f"no object {target!r}"
         bbox = obj.get("bbox")
@@ -1324,7 +1293,7 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     for occluder in check.get("occluders", []) or []:
         if not isinstance(occluder, str) or not occluder.startswith("obj."):
             return _view_cone_error(check, f"unsupported occluder {occluder!r}; expected obj.<label>")
-        obj = _object_index(spatial).get(occluder.split(".", 1)[1])
+        obj = object_index(spatial).get(occluder.split(".", 1)[1])
         if obj is None:
             return _view_cone_error(check, f"no occluder object {occluder!r}")
         bbox = obj.get("bbox")
@@ -1638,7 +1607,7 @@ def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
         if not isinstance(item, dict):
             return [f"{label} must be a mapping; got {item!r}"]
         name = item.get("rule")
-        if not isinstance(name, str) or name not in _RULES:
+        if not isinstance(name, str) or name not in RULES:
             # dfm reports a missing or unknown rule name while the known rules
             # in the same check still run; the keys of such an entry cannot be
             # judged without knowing the rule.
