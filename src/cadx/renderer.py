@@ -416,6 +416,42 @@ def _shade_triangle(
     return fill, outline
 
 
+def _composite_translucent(
+    image: Any,
+    scratch: Any,
+    points_2d: list[tuple[float, float]],
+    fill: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int],
+) -> None:
+    """Alpha-composite one translucent polygon onto an RGBA ``image`` in place.
+
+    ``scratch`` is a fully transparent RGBA image of the canvas size, reused
+    for every facet and returned fully transparent. The polygon is drawn into
+    it at its absolute canvas coordinates, because PIL's polygon fill is not
+    translation-invariant (drawing it shifted into a small overlay changes
+    single pixels). Only the polygon's pixel box, padded by 2 px for the
+    outline and rounding and clamped to the canvas, is then composited and
+    cleared, so the cost follows the facet's area rather than the canvas.
+    The result is pixel-identical to compositing a full-canvas overlay;
+    tests/test_translucent_overlay_crop.py keeps that reference.
+    """
+
+    from math import ceil, floor
+
+    from PIL import ImageDraw
+
+    left = max(0, floor(min(x for x, _ in points_2d)) - 2)
+    top = max(0, floor(min(y for _, y in points_2d)) - 2)
+    right = min(image.width, ceil(max(x for x, _ in points_2d)) + 3)
+    bottom = min(image.height, ceil(max(y for _, y in points_2d)) + 3)
+    if right <= left or bottom <= top:
+        return
+    box = (left, top, right, bottom)
+    ImageDraw.Draw(scratch).polygon(points_2d, fill=fill, outline=outline)
+    image.alpha_composite(scratch.crop(box), dest=(left, top))
+    scratch.paste((0, 0, 0, 0), box)
+
+
 def _render_shaded(
     batches: list[dict[str, Any]],
     target: Path,
@@ -468,6 +504,7 @@ def _render_shaded(
     light = _normalize(DEFAULT_LIGHT) if light is None else light
     view = getattr(project, "view", _project_iso.view)
     draw = ImageDraw.Draw(image)
+    scratch = Image.new("RGBA", size, (0, 0, 0, 0)) if translucent else None
     for face in sorted(faces, key=lambda item: sum(point[2] for point in item["points"])):
         points_2d = [
             (
@@ -479,9 +516,7 @@ def _render_shaded(
         fill, outline = _shade_triangle(face["spec"], face["normal"], face["centroid"], light, view)
         alpha = int(face["spec"].get("alpha", 255))
         if translucent and alpha < 255:
-            overlay = Image.new("RGBA", size, (0, 0, 0, 0))
-            ImageDraw.Draw(overlay).polygon(points_2d, fill=(*fill, alpha), outline=(*outline, alpha))
-            image.alpha_composite(overlay)
+            _composite_translucent(image, scratch, points_2d, (*fill, alpha), (*outline, alpha))
             draw = ImageDraw.Draw(image)
         elif translucent:
             draw.polygon(points_2d, fill=(*fill, 255), outline=(*outline, 255))
