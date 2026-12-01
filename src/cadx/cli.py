@@ -17,7 +17,7 @@ from typing import Any
 from cadx.bom import build_bom
 from cadx.compare import compare_runs
 from cadx.evaluate import evaluate_run, sweep_run
-from cadx.files import init_project
+from cadx.files import ParamsFileError, init_project
 from cadx.inspector import inspect_run
 from cadx.loop import loop_until_done
 from cadx.renderer import render_run, render_shots
@@ -30,6 +30,19 @@ def _print(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, sort_keys=True))
 
 
+# ADR 0061: an explicit --params must exist; the omitted default may be absent.
+_DEFAULT_PARAMS = Path("params.yaml")
+_PARAMS_HELP = "YAML mapping of design parameters (default: params.yaml if it exists)"
+
+
+def _params_arg(args: argparse.Namespace) -> tuple[Path, bool]:
+    """Return the params path and whether the user named it explicitly."""
+
+    if args.params is None:
+        return _DEFAULT_PARAMS, False
+    return args.params, True
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argparse parser with one subcommand per harness action."""
 
@@ -40,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_parser = subcommands.add_parser("run", help="Execute a build123d design")
     run_parser.add_argument("source", type=Path)
-    run_parser.add_argument("--params", type=Path, default=Path("params.yaml"))
+    run_parser.add_argument("--params", type=Path, default=None, help=_PARAMS_HELP)
     run_parser.add_argument("--artifact-root", type=Path, default=Path("artifacts/runs"))
     run_parser.add_argument("--timeout-seconds", type=float, default=30)
 
@@ -102,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     loop_parser = subcommands.add_parser("loop", help="Run/render/evaluate until pass or iteration limit")
     loop_parser.add_argument("source", type=Path)
-    loop_parser.add_argument("--params", type=Path, default=Path("params.yaml"))
+    loop_parser.add_argument("--params", type=Path, default=None, help=_PARAMS_HELP)
     loop_parser.add_argument("--requirements", type=Path, default=Path("requirements.yaml"))
     loop_parser.add_argument("--artifact-root", type=Path, default=Path("artifacts/runs"))
     loop_parser.add_argument("--loop-path", type=Path, default=Path("artifacts/loop.json"))
@@ -116,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
 def _dispatch(args: argparse.Namespace) -> int:
     """Run one parsed subcommand and return its process exit code.
 
+    Exit codes (ADR 0061, README "Exit codes"): 0 success or all checks
+    passed; 1 a failed result or an error; 2 the command could not start
+    (usage error, invalid option value, missing optional dependency).
+
     Split out from ``main`` so the top-level exception handler there can wrap
     the whole dispatch in a single try/except (deficiency D-010). Each branch
     is unchanged: subcommands that already emit their own ``{"status": ...}``
@@ -127,7 +144,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         _print(init_project(Path.cwd()))
         return 0
     if args.command == "run":
-        payload = run_design(args.source, args.params, args.artifact_root, args.timeout_seconds)
+        params, params_required = _params_arg(args)
+        payload = run_design(
+            args.source, params, args.artifact_root, args.timeout_seconds, params_required=params_required
+        )
         _print(payload)
         return 0 if payload["status"] == "ok" else 1
     if args.command == "inspect":
@@ -148,7 +168,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "evaluate":
         payload = evaluate_run(args.run_dir, args.requirements, args.timeout_seconds)
         _print(payload)
-        return 0
+        return 0 if payload["status"] == "pass" else 1
     if args.command == "sweep":
         payload = sweep_run(args.run_dir, args.requirements, args.timeout_seconds)
         _print(payload)
@@ -186,15 +206,17 @@ def _dispatch(args: argparse.Namespace) -> int:
         _print({"status": "ok", **result})
         return 0
     if args.command == "loop":
+        params, params_required = _params_arg(args)
         payload = loop_until_done(
             args.source,
-            args.params,
+            params,
             args.requirements,
             args.artifact_root,
             args.loop_path,
             args.agent_command,
             args.max_iterations,
             args.timeout_seconds,
+            params_required=params_required,
         )
         _print(payload)
         return 0 if payload["status"] == "pass" else 1
@@ -222,6 +244,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
+    except ParamsFileError as exc:
+        # An input error, not a bug: the message names the file, so no traceback.
+        _print({"status": "error", "message": str(exc)})
+        return 1
     except Exception as exc:  # noqa: BLE001 - deliberate top-level JSON contract
         # Preserve the stack for humans; machine callers read stdout only.
         traceback.print_exc(file=sys.stderr)

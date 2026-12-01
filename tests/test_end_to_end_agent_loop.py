@@ -32,6 +32,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def write_design(tmp_path: Path) -> Path:
     """Create a small real CAD model that an agent can fix by changing params."""
 
@@ -103,7 +111,7 @@ def test_real_agent_loop_fails_reports_fixes_passes_and_compares(tmp_path):
     first_render = parse_stdout_json(run_cadx(tmp_path, "render", str(first_run_dir)))
     assert Path(tmp_path / first_render["manifest"]).is_file()
 
-    first_eval = parse_stdout_json(
+    first_eval = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(first_run_dir), "--requirements", str(requirements))
     )
     assert first_eval["status"] == "fail"
@@ -126,7 +134,7 @@ def test_real_agent_loop_fails_reports_fixes_passes_and_compares(tmp_path):
     second_render = parse_stdout_json(run_cadx(tmp_path, "render", str(second_run_dir)))
     assert Path(tmp_path / second_render["manifest"]).is_file()
 
-    second_eval = parse_stdout_json(
+    second_eval = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(second_run_dir), "--requirements", str(requirements))
     )
     assert second_eval["status"] == "pass"

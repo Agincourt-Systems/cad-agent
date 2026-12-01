@@ -66,8 +66,14 @@ def loop_until_done(
     agent_command: str | None,
     max_iterations: int,
     timeout_seconds: float,
+    params_required: bool = False,
 ) -> dict[str, Any]:
-    """Run the CAD loop until checks pass or no more iterations remain."""
+    """Run the CAD loop until checks pass or no more iterations remain.
+
+    ``params_required`` is True when the user named ``params`` explicitly; a
+    missing or malformed params file then raises
+    :class:`cadx.files.ParamsFileError` from the first run (ADR 0061).
+    """
 
     iterations: list[dict[str, Any]] = []
     record: dict[str, Any] = {
@@ -82,7 +88,9 @@ def loop_until_done(
 
     final_report_path = ""
     for iteration in range(1, max_iterations + 1):
-        run_payload = run_design(source, params, artifact_root, timeout_seconds)
+        run_payload = run_design(
+            source, params, artifact_root, timeout_seconds, params_required=params_required
+        )
         run_dir = Path(run_payload["artifact_dir"])
         iteration_record: dict[str, Any] = {
             "iteration": iteration,

@@ -43,6 +43,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def test_assembly_com_includes_final_role_and_excludes_fixtures():
     """The aggregate CoM counts every physical part (part and final roles) and
     excludes non-physical reference geometry (fixtures)."""
@@ -100,7 +108,7 @@ checks:
         encoding="utf-8",
     )
     # The mistyped target (missing the .topology segment) must not crash evaluate.
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     assert result["status"] == "fail"
 
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))

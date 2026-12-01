@@ -66,6 +66,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 LBRACKET_DESIGN = f"""
 from cadx import publish_sheet_metal
 from cadx.sheetmetal import bend
@@ -234,7 +242,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(passing)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(passing)))
     assert result["status"] == "pass"
 
     failing = tmp_path / "fail.yaml"
@@ -249,7 +257,7 @@ checks:
 """,
         encoding="utf-8",
     )
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(failing)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(failing)))
     assert result["status"] == "fail"
     assert "wrong_angle" in result["failed"]
 
@@ -518,7 +526,7 @@ def _run_design_src(tmp_path: Path, source: str) -> Path:
 def _evaluate_dfm(tmp_path: Path, run_dir: Path, rules_yaml: str) -> dict:
     requirements = tmp_path / "dfm.yaml"
     requirements.write_text(rules_yaml, encoding="utf-8")
-    parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     assert len(checks["checks"]) == 1, checks
     return checks["checks"][0]

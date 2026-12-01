@@ -76,6 +76,32 @@ It is the shared, on-demand version of a multi-angle screenshot script;
 If `build123d` is not installed, `cadx run` still starts and reports a clear
 dependency error when the design source imports `build123d`.
 
+`--params` (on `run` and `loop`) names a YAML mapping of design parameters.
+When it is omitted, `params.yaml` in the working directory is used if it
+exists and a missing file means "no parameters". A path given explicitly must
+exist. A params file that does not parse, or is not a mapping, fails the
+command with `{"status": "error", "message": ...}` naming the file and exit 1,
+before any run directory is created.
+
+### Exit codes
+
+Every subcommand prints one JSON object on stdout. An error that stops a
+subcommand prints `{"status": "error", "message": ...}`.
+
+| Subcommand | Exit 0 means | Exit 1 means |
+|---|---|---|
+| `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
+| `run` | run `status` is `ok` | the run failed (`error`, `timeout`), or the params file is missing or malformed |
+| `evaluate` | every check passed | at least one check failed, or an error stopped the command |
+| `sweep` | every parametric set passed | at least one set failed, or an error |
+| `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
+| `publish` | the run was published | the hub rejected it, or an error |
+
+Exit 2 means the command could not start: an argparse usage error, an invalid
+option value (`shots --views`/`--light`, `publish` without exactly one of
+`--project`/`--project-id`), or a missing optional dependency (`publish`
+without `apexmesh-client`).
+
 ## Artifact Contract
 
 Each successful run creates:
@@ -105,7 +131,12 @@ it from the run rather than assuming a fixed list:
 Labels must be unique within a run: a second `publish` or
 `publish_sheet_metal` with a label that is already published raises a
 `ValueError` at that design line, because each export is written to
-`<label>.<ext>` and each check resolves `obj.<label>`.
+`<label>.<ext>` and each check resolves `obj.<label>`. For the same reason
+`publish`, `publish_flat`, and `publish_sheet_metal` accept only a label that
+starts with an ASCII letter and contains only ASCII letters, digits, and
+underscores, at most 128 characters (`plate`, `bracket_2`); any other label
+(`a/b`, `..`, `.hidden`, `a.b`, `plate-a`, `" plate"`) raises a `ValueError`
+naming it.
 
 `diagnostics.json` lists every export the run actually wrote; treat it as the
 authoritative artifact index.

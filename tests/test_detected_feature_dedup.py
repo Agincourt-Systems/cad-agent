@@ -64,6 +64,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def _run_design(tmp_path: Path, body: str) -> Path:
     """Write and run a design whose ``build`` body is ``body``; return the run dir."""
 
@@ -83,7 +91,7 @@ def _spatial(run_dir: Path) -> dict:
 def _evaluate(tmp_path: Path, run_dir: Path, requirements_yaml: str) -> dict:
     requirements = tmp_path / "requirements.yaml"
     requirements.write_text(textwrap.dedent(requirements_yaml), encoding="utf-8")
-    parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     assert len(checks["checks"]) == 1
     return checks["checks"][0]

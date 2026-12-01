@@ -102,3 +102,30 @@ unusable in checks.
   still publishes; the targeted test files pass.
 - Failure: any existing design or test label is rejected, or any existing
   in-process caller of `run_design` or `evaluate_run` changes behavior.
+
+## After Action Report
+
+- **Params.** `files.load_params` and `files.ParamsFileError` implement
+  decisions 1 and 2; `cli._params_arg` tells an explicit `--params` from the
+  default. `cadx run` and `cadx loop` with a missing explicit file, and `run`
+  with a list or unparsable file (given or defaulted), exit 1 with the path in
+  the message and create no run directory. Omitting `--params` with no
+  `params.yaml` still runs. Met.
+- **Evaluate exit code.** `cadx evaluate` exits 1 on a failed check and 0 on
+  a pass; the payload is unchanged. 48 existing tests ran the `evaluate` CLI
+  with failing checks through a helper that asserted exit 0. They now use a
+  `parse_evaluate_json` helper that asserts the exit code matches the payload
+  `status` (stronger than before), or assert exit 1 directly
+  (`test_rom_enforcement`, `test_kinematic_joints`). One loop stub in
+  `test_graceful_evaluation` gained `**kwargs` because `run_design` is now
+  called with `params_required`. Met.
+- **Exit-code convention.** Only `evaluate` deviated; the README "Exit codes"
+  table documents all subcommands. Met.
+- **Labels.** The three publish functions reject all 20 unsafe labels in
+  `tests/test_input_exit_contract.py` and accept the labels in use. No
+  existing test label was rejected in the 263 tests run (the 22 files that
+  call `evaluate`, plus the label, registry, worker, loop, packaging, and
+  publish files). Met.
+- **Red evidence.** `tests/test_input_exit_contract.py` (95 tests): 71 failed
+  before the change; the 24 that passed pin behavior that must not change
+  (the optional default params file, accepted labels, a passing evaluate).

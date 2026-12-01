@@ -27,6 +27,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def write_two_block_design(tmp_path: Path) -> Path:
     """Create synthetic spatial publications for evaluator-focused tests."""
 
@@ -93,7 +101,7 @@ checks:
         encoding="utf-8",
     )
 
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
 
     assert result["status"] == "pass"
     checks = json.loads((run_dir / "checks.json").read_text())
@@ -120,7 +128,7 @@ checks:
         encoding="utf-8",
     )
 
-    result = parse_stdout_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
+    result = parse_evaluate_json(run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements)))
     report = (tmp_path / result["report_path"]).read_text(encoding="utf-8")
 
     assert result["status"] == "fail"

@@ -39,6 +39,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def run_synthetic_model(tmp_path: Path) -> Path:
     """Run a kernel-free synthetic design and return its run directory.
 
@@ -85,7 +93,7 @@ def evaluate_checks(tmp_path: Path, run_dir: Path, checks_yaml: str) -> tuple[di
 
     requirements = tmp_path / "requirements.yaml"
     requirements.write_text(f"units: mm\nchecks:\n{checks_yaml}", encoding="utf-8")
-    payload = parse_stdout_json(
+    payload = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements))
     )
     return payload, json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
@@ -281,7 +289,7 @@ def test_loop_forwards_timeout_to_evaluate(tmp_path, monkeypatch):
 
     seen: dict[str, float] = {}
 
-    def fake_run_design(source, params, artifact_root, timeout_seconds):
+    def fake_run_design(source, params, artifact_root, timeout_seconds, **kwargs):
         return {"status": "ok", "artifact_dir": str(tmp_path / "run"), "errors": []}
 
     def fake_render_run(run_dir):

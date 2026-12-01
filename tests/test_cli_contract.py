@@ -25,6 +25,14 @@ def parse_stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
+    """Decode `cadx evaluate` output; exit 1 means a check failed (ADR 0061)."""
+
+    payload = json.loads(result.stdout)
+    assert result.returncode == (0 if payload["status"] == "pass" else 1), result.stderr
+    return payload
+
+
 def test_inspect_missing_run_dir_emits_json_error(tmp_path):
     """D-010: a missing run dir yields a JSON error object, not a traceback.
 
@@ -165,7 +173,7 @@ checks:
     render_payload = parse_stdout_json(run_cadx(tmp_path, "render", str(run_dir)))
     assert Path(tmp_path / render_payload["contact_sheet"]).exists()
 
-    evaluate_payload = parse_stdout_json(
+    evaluate_payload = parse_evaluate_json(
         run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", "requirements.yaml")
     )
     assert evaluate_payload["status"] == "fail"
