@@ -13,27 +13,19 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from cadx.exports import (
+    auto_export_flats,
+    export_assembly,
+    export_bend_table,
+    export_build123d_object,
+    export_flats,
+    export_sheet_metal,
+)
 from cadx.files import load_yaml, write_json
-from cadx.mass import (
-    apply_link_frame_inertia_mass,
-    apply_material_density,
-)
-from cadx.normalize import (
-    normalize_published,
-)
-from cadx.placement import (
-    resolve_mates,
-)
-from cadx.runner import (
-    _auto_export_flats,
-    _execute_design,
-    _export_assembly,
-    _export_bend_table,
-    _export_build123d_object,
-    _export_flats,
-    _export_sheet_metal,
-    _runtime_metadata,
-)
+from cadx.mass import apply_link_frame_inertia_mass, apply_material_density
+from cadx.normalize import normalize_published
+from cadx.placement import resolve_mates
+from cadx.runner import execute_design, runtime_metadata
 
 
 def _write_error_diagnostics(
@@ -50,7 +42,7 @@ def _write_error_diagnostics(
             "schema_version": "1.0",
             "status": "error",
             "units": "mm",
-            "runtime": _runtime_metadata(),
+            "runtime": runtime_metadata(),
             "source": str(source_path),
             "params": params,
             "published": [],
@@ -74,7 +66,7 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
 
     params = load_yaml(run_dir / "params.resolved.yaml")
     try:
-        raw_registry = _execute_design(source_path, params)
+        raw_registry = execute_design(source_path, params)
         # ADR 0024: resolve declarative mates into placements before any
         # normalization or export observes the geometry.
         mate_warnings = resolve_mates(raw_registry["published"])
@@ -95,7 +87,7 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
         warnings: list[dict[str, Any]] = list(mate_warnings)
         warnings.extend(material_warnings)
         for entry in raw_registry["published"]:
-            entry_exports, entry_warnings = _export_build123d_object(entry, run_dir)
+            entry_exports, entry_warnings = export_build123d_object(entry, run_dir)
             exports.extend(entry_exports)
             warnings.extend(entry_warnings)
 
@@ -104,8 +96,8 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
         # solids of uniform thickness are auto-flattened for free.
         flats = raw_registry.get("flats", [])
         explicit_flat_labels = {flat["label"] for flat in flats}
-        flat_exports, flat_warnings = _export_flats(flats, run_dir)
-        auto_exports, auto_warnings = _auto_export_flats(
+        flat_exports, flat_warnings = export_flats(flats, run_dir)
+        auto_exports, auto_warnings = auto_export_flats(
             raw_registry["published"], explicit_flat_labels, run_dir
         )
         exports.extend(flat_exports)
@@ -118,17 +110,17 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
         # "flat" key already made auto-flatten skip them.
         sheet_metal_entries = [entry for entry in raw_registry["published"] if entry.get("flat")]
         for entry in sheet_metal_entries:
-            sheet_exports, sheet_warnings = _export_sheet_metal(entry, run_dir)
+            sheet_exports, sheet_warnings = export_sheet_metal(entry, run_dir)
             exports.extend(sheet_exports)
             warnings.extend(sheet_warnings)
-        bend_table_exports, bend_table_warnings = _export_bend_table(sheet_metal_entries, run_dir)
+        bend_table_exports, bend_table_warnings = export_bend_table(sheet_metal_entries, run_dir)
         exports.extend(bend_table_exports)
         warnings.extend(bend_table_warnings)
 
         # ADR 0023: one combined artifact of the whole placed assembly for
         # viewing and downstream consumers; the per-part exports above remain
         # the fabrication truth.
-        assembly_exports, assembly_warnings = _export_assembly(raw_registry["published"], run_dir)
+        assembly_exports, assembly_warnings = export_assembly(raw_registry["published"], run_dir)
         exports.extend(assembly_exports)
         warnings.extend(assembly_warnings)
 
@@ -136,7 +128,7 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
             "schema_version": "1.0",
             "status": "ok",
             "units": "mm",
-            "runtime": _runtime_metadata(),
+            "runtime": runtime_metadata(),
             "source": str(source_path),
             "params": params,
             "published": published,

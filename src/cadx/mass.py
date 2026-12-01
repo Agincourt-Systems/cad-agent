@@ -106,7 +106,7 @@ def apply_material_density(
     Joins two facts the pipeline already carries but never combined: a material
     *name* (declared as ``publish(material=...)`` metadata, or via
     ``publish_part_meta`` and joined here by label) and a part *volume* (in
-    ``mass_properties.volume``). Runs after ``_normalize_published`` — so it sees
+    ``mass_properties.volume``). Runs after ``normalize_published`` — so it sees
     the finished per-object records — and before diagnostics is written, so the
     implied densities reach the ADR 0015 assembly center-of-mass weighting.
 

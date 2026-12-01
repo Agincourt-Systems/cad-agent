@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("build123d")
 
-from cadx import runner  # noqa: E402  (imported after the kernel guard)
+from cadx import exports as cadx_exports  # noqa: E402  (imported after the kernel guard)
 
 
 def test_export_flats_records_failure_as_warning(tmp_path):
@@ -20,7 +20,7 @@ def test_export_flats_records_failure_as_warning(tmp_path):
     # ``object()`` has neither ``center`` nor ``translate`` so the writer raises;
     # the helper must catch it and degrade to a warning with no export record.
     flats = [{"label": "bad", "profile": object(), "layer": "cut", "thickness_mm": None}]
-    exports, warnings = runner._export_flats(flats, tmp_path)
+    exports, warnings = cadx_exports.export_flats(flats, tmp_path)
 
     assert exports == []
     assert len(warnings) == 1
@@ -39,7 +39,7 @@ def test_export_flats_rejects_nonplanar_profile_as_warning(tmp_path):
         Box(40, 20, 4)  # a solid is not a flat profile
 
     flats = [{"label": "solid", "profile": model.part, "layer": "cut", "thickness_mm": None}]
-    exports, warnings = runner._export_flats(flats, tmp_path)
+    exports, warnings = cadx_exports.export_flats(flats, tmp_path)
 
     assert exports == []
     assert len(warnings) == 1
@@ -55,7 +55,7 @@ def test_flatten_to_xy_localizes_offplane_face():
     with BuildSketch(Plane.YZ) as sk:
         Rectangle(20, 12)
 
-    flattened = runner._flatten_to_xy(sk.sketch.faces()[0])
+    flattened = cadx_exports._flatten_to_xy(sk.sketch.faces()[0])
     bbox = flattened.bounding_box()
     assert max(abs(bbox.min.Z), abs(bbox.max.Z)) <= 1e-5
 
@@ -70,7 +70,7 @@ def test_auto_flat_profile_accepts_constant_thickness_prism():
         with Locations((-10, 0, 0), (10, 0, 0)):
             Cylinder(2, 8, mode=Mode.SUBTRACT)
 
-    profile, thickness, reason = runner._auto_flat_profile(model.part)
+    profile, thickness, reason = cadx_exports._auto_flat_profile(model.part)
     assert reason is None
     assert profile is not None
     assert abs(thickness - 3.0) <= 1e-6
@@ -86,7 +86,7 @@ def test_auto_flat_profile_rejects_stepped_solid():
         with Locations((0, 0, 7)):
             Box(10, 10, 10)
 
-    profile, thickness, reason = runner._auto_flat_profile(model.part)
+    profile, thickness, reason = cadx_exports._auto_flat_profile(model.part)
     assert profile is None
     assert isinstance(reason, str) and reason
 
@@ -103,7 +103,7 @@ def test_export_flats_writes_dxf(tmp_path):
             Circle(1.5, mode=Mode.SUBTRACT)
 
     flats = [{"label": "shim", "profile": sk.sketch, "layer": "cut", "thickness_mm": 2.0}]
-    exports, warnings = runner._export_flats(flats, tmp_path)
+    exports, warnings = cadx_exports.export_flats(flats, tmp_path)
 
     assert warnings == []
     assert len(exports) == 1
@@ -126,7 +126,7 @@ def test_auto_export_flats_emits_for_prism_and_skips_dict(tmp_path):
         {"label": "plate", "object": model.part},
         {"label": "synthetic", "object": {"bbox": {"min": [0, 0, 0], "max": [1, 1, 1]}}},
     ]
-    exports, warnings = runner._auto_export_flats(entries, set(), tmp_path)
+    exports, warnings = cadx_exports.auto_export_flats(entries, set(), tmp_path)
 
     labels = {record["label"] for record in exports}
     assert labels == {"plate"}  # the dict publication is skipped, not flattened
@@ -145,7 +145,7 @@ def test_auto_export_flats_skips_nonprismatic_with_warning(tmp_path):
         with Locations((0, 0, 7)):
             Box(10, 10, 10)
 
-    exports, warnings = runner._auto_export_flats(
+    exports, warnings = cadx_exports.auto_export_flats(
         [{"label": "stepped", "object": model.part}], set(), tmp_path
     )
     assert exports == []
@@ -164,11 +164,11 @@ def test_auto_export_flats_respects_explicit_and_sheetmetal(tmp_path):
         Box(24, 16, 2)
 
     # Same label already published as an explicit flat -> auto-flatten must skip.
-    explicit = runner._auto_export_flats(
+    explicit = cadx_exports.auto_export_flats(
         [{"label": "plate", "object": model.part}], {"plate"}, tmp_path
     )
     # An entry carrying an internal sheet-metal "flat" key (ADR 0016) -> skip too.
-    sheet = runner._auto_export_flats(
+    sheet = cadx_exports.auto_export_flats(
         [{"label": "bracket", "object": model.part, "flat": {"profile": None}}], set(), tmp_path
     )
 
