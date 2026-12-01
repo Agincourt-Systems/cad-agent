@@ -359,6 +359,12 @@ default palette so bare assemblies still render with distinguishable parts;
 unknown names fall back to the palette with an `appearance_unknown` warning in
 the render manifest.
 
+A `publish_part_meta(material=...)` string implies a preset by whole words,
+not substrings, so "steel plate" is steel and "golden oak" or "absorber" imply
+nothing. A filled polymer takes its base polymer's look ("glass-filled nylon"
+and "GF30 nylon" are `plastic_white`), and "fiberglass" implies no preset, so
+neither renders as translucent glass. See `cadx.materials._PART_META_HINTS`.
+
 ## Mass properties, density, and inertia
 
 A declared `material` also implies **physics** (independent of appearance). A known

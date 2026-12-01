@@ -14,6 +14,7 @@ callers degrade with a warning rather than a crash.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -80,10 +81,13 @@ DEFAULT_PALETTE: list[dict[str, Any]] = [
 ]
 
 
-# Substring → preset for `publish_part_meta(material=...)` strings. Ordered:
-# the first hit wins, so more specific names precede their substrings
-# ("stainless" before "steel").
-_PART_META_HINTS: tuple[tuple[str, str], ...] = (
+# Word token → preset for `publish_part_meta(material=...)` strings. Tokens
+# are whole alphanumeric words, so short hints cannot fire inside other words
+# ("pla" in "plate", "abs" in "absorber", "gold" in "golden"). When a string
+# names several hints, the earliest entry here wins ("stainless" before
+# "steel"). ``None`` stops the search with no preset: fiberglass is opaque
+# and no preset looks like it, so it must not fall through to anything.
+_PART_META_HINTS: tuple[tuple[str, str | None], ...] = (
     ("stainless", "stainless_steel"),
     ("steel", "steel"),
     ("aluminum", "aluminum"),
@@ -94,6 +98,8 @@ _PART_META_HINTS: tuple[tuple[str, str], ...] = (
     ("gold", "gold"),
     ("zinc", "zinc_plated"),
     ("carbon", "carbon_fiber"),
+    ("fiberglass", None),
+    ("fibreglass", None),
     ("glass", "glass"),
     ("acrylic", "glass"),
     ("polycarbonate", "glass"),
@@ -102,6 +108,12 @@ _PART_META_HINTS: tuple[tuple[str, str], ...] = (
     ("abs", "plastic_black"),
     ("pla", "plastic_white"),
 )
+
+# Base polymers that take a filler. In "glass-filled nylon" or "GF30 nylon"
+# the filler words describe reinforcement, not the look, so the polymer's
+# preset wins over "glass"/"carbon".
+_FILLABLE_POLYMERS = ("nylon", "abs", "pla", "polycarbonate")
+_FILLER_MARKER = re.compile(r"filled|reinforced|(gf|cf)\d*")
 
 
 def _hex_color(value: str) -> tuple[int, int, int] | None:
@@ -138,12 +150,22 @@ def resolve_appearance(value: Any) -> tuple[str, dict[str, Any]] | None:
 
 
 def material_for_part_meta(material: Any) -> str | None:
-    """Map a BOM material string to a preset name by substring hints."""
+    """Map a BOM material string to a preset name, or ``None`` for no hint.
+
+    Matches whole word tokens of the lower-cased string against
+    ``_PART_META_HINTS``. A filled polymer (a filler marker such as
+    "filled", "reinforced" or "GF30" plus a base polymer) resolves to the
+    base polymer's preset. Non-strings have no hint.
+    """
 
     if not isinstance(material, str):
         return None
-    lowered = material.lower()
+    tokens = set(re.findall(r"[a-z0-9]+", material.lower()))
+    if any(_FILLER_MARKER.fullmatch(token) for token in tokens):
+        for polymer in _FILLABLE_POLYMERS:
+            if polymer in tokens:
+                return dict(_PART_META_HINTS)[polymer]
     for hint, preset in _PART_META_HINTS:
-        if hint in lowered:
+        if hint in tokens:
             return preset
     return None
