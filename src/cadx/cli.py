@@ -134,8 +134,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         _print(inspect_run(args.run_dir))
         return 0
     if args.command == "render":
-        _print(render_run(args.run_dir))
-        return 0
+        payload = render_run(args.run_dir)
+        _print(payload)
+        return 0 if payload["status"] == "ok" else 1
     if args.command == "shots":
         views = [name.strip() for name in args.views.split(",") if name.strip()] if args.views else None
         try:
@@ -144,7 +145,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             _print({"status": "error", "message": str(exc)})
             return 2
         _print(payload)
-        return 0
+        return 0 if payload["status"] == "ok" else 1
     if args.command == "evaluate":
         payload = evaluate_run(args.run_dir, args.requirements, args.timeout_seconds)
         _print(payload)

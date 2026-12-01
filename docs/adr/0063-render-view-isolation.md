@@ -100,3 +100,19 @@ after the change:
 Any change to outputs or payloads of a render in which no producer raises,
 other than the added `warnings` key on `render_run`; a guard that swallows a
 failure without a warning; an edit to `cli.py` beyond the exit-status lines.
+
+## After Action Report
+
+Every success criterion is met. `tests/test_render_view_isolation.py` has 7
+tests: one per guard (view, section, raster, shot), the stale-file removal,
+and the two all-fail cases. All 7 failed before the change, because the forced
+exception escaped `render_run`/`render_shots` and the CLI's top-level handler
+exited 1. All 7 pass after it. The 10 existing render test files (55 tests)
+pass unchanged, so a render in which no producer raises keeps its outputs and
+payload; the only payload change is the added `warnings` key on `render_run`.
+
+`cli.py` changed in two lines: `render` and `shots` now exit 1 when the
+payload status is `"error"`. `cadx loop` stores the `render_run` payload in
+its iteration record and does not read its status, so loop behavior is
+unchanged; making loop treat a render failure as a warning remains with the
+loop track (proposal 5, second half).

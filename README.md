@@ -73,6 +73,17 @@ several named cameras — `iso`, `top`, `side`, `front`, `rear` — writing
 It is the shared, on-demand version of a multi-angle screenshot script;
 `render` still produces only the isometric shaded view in its contact sheet.
 
+`render` and `shots` produce each view, section, raster, and camera inside
+its own guard (ADR 0063). A failure costs that one output: its file is not
+written (a stale one is deleted), it is left out of the manifest, and a
+warning `{"type": "render_view_failed", "kind": "view|section|raster|shot",
+"view", "exception", "message", "path"}` is added to `warnings` (in the
+`render` payload and `views/render_manifest.json`, and in the `shots`
+payload). The command exits 0 with `status: "ok"` when at least one output
+was produced, or when there was nothing to render. It exits 1 with
+`status: "error"` and a `message` only when every attempted output failed;
+`render` still writes the contact sheet (placeholders only) and the manifest.
+
 If `build123d` is not installed, `cadx run` still starts and reports a clear
 dependency error when the design source imports `build123d`.
 

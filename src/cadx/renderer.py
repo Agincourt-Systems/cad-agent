@@ -834,6 +834,43 @@ def _write_projection_svg(shape: Any, target: Path, viewport_origin: tuple[int, 
     return True
 
 
+def _guard_output(
+    warnings: list[dict[str, Any]], kind: str, name: str, target: Path, produce: Any
+) -> Any:
+    """Run one output's producer so its failure costs only that output (ADR 0063).
+
+    ``produce`` is a no-argument callable; its return value is passed through.
+    If it raises, the exception is recorded as one ``render_view_failed``
+    warning (``kind`` is ``view``, ``section``, ``raster`` or ``shot``;
+    ``name`` is the view name) and ``None`` is returned. ``target`` is deleted
+    on failure so neither a partial write nor a stale file from an earlier
+    render sits under the name of an output this render did not produce.
+    """
+
+    try:
+        return produce()
+    except Exception as exc:  # noqa: BLE001 - any producer failure is isolated
+        target.unlink(missing_ok=True)
+        warnings.append(
+            {
+                "type": "render_view_failed",
+                "kind": kind,
+                "view": name,
+                "exception": type(exc).__name__,
+                "message": str(exc),
+                "path": str(target),
+            }
+        )
+        return None
+
+
+def _render_status(warnings: list[dict[str, Any]], produced: int) -> str:
+    """``"error"`` only when guarded outputs failed and none was produced (ADR 0063)."""
+
+    failed = sum(1 for warning in warnings if warning.get("type") == "render_view_failed")
+    return "error" if failed and not produced else "ok"
+
+
 def _render_step_artifacts(
     run_dir: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -873,10 +910,14 @@ def _render_step_artifacts(
             }
         ]
     views_dir = run_dir / "views"
+    warnings: list[dict[str, Any]] = []
     rendered: list[dict[str, Any]] = []
     for name, origin in VIEWPORTS.items():
         target = views_dir / f"{name}.svg"
-        if not _write_projection_svg(shape, target, origin):
+        written = _guard_output(
+            warnings, "view", name, target, lambda: _write_projection_svg(shape, target, origin)
+        )
+        if not written:
             continue
         rendered.append(
             {
@@ -892,14 +933,19 @@ def _render_step_artifacts(
     sections: list[dict[str, Any]] = []
     for name, (plane_name, origin) in SECTION_VIEWPORTS.items():
         plane = getattr(Plane, plane_name)
-        # Fold the section per-solid: Compound.intersect(Plane) is empty on
-        # build123d 0.10, so a combined assembly export would otherwise yield
-        # empty (and crash-prone) section views (see docs/log 2026-07-03).
-        section_shape = _plane_section(shape, plane)
-        if section_shape is None:
-            continue
         target = views_dir / f"{name}.svg"
-        if not _write_projection_svg(section_shape, target, origin):
+
+        def produce_section(plane=plane, target=target, origin=origin) -> bool:
+            # Fold the section per-solid: Compound.intersect(Plane) is empty on
+            # build123d 0.10, so a combined assembly export would otherwise
+            # yield empty (and crash-prone) section views (docs/log 2026-07-03).
+            # The cut is inside the guard because it can raise too.
+            section_shape = _plane_section(shape, plane)
+            if section_shape is None:
+                return False
+            return _write_projection_svg(section_shape, target, origin)
+
+        if not _guard_output(warnings, "section", name, target, produce_section):
             continue
         sections.append(
             {
@@ -912,7 +958,7 @@ def _render_step_artifacts(
                 "viewport_origin": list(origin),
             }
         )
-    return rendered, sections, []
+    return rendered, sections, warnings
 
 
 def _render_raster_artifacts(run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -931,7 +977,13 @@ def _render_raster_artifacts(run_dir: Path) -> tuple[list[dict[str, Any]], list[
     export = _primary_export(exports)
     batches, parts, warnings = _shaded_batches(run_dir)
     target = run_dir / "views" / "shaded_iso.png"
-    _render_shaded(batches, target)
+
+    def produce_raster() -> bool:
+        _render_shaded(batches, target)
+        return True
+
+    if _guard_output(warnings, "raster", "shaded_iso", target, produce_raster) is None:
+        return [], warnings
     return [
         {
             "name": "shaded_iso",
@@ -946,7 +998,14 @@ def _render_raster_artifacts(run_dir: Path) -> tuple[list[dict[str, Any]], list[
 
 
 def render_run(run_dir: Path) -> dict[str, Any]:
-    """Create the visual contact sheet for a run."""
+    """Create the contact sheet, SVG views, sections and shaded raster for a run.
+
+    Each output is produced inside its own guard (ADR 0063): a failure costs
+    that output and adds a ``render_view_failed`` warning. Returns
+    ``{"status", "contact_sheet", "manifest", "views", "warnings"}`` plus
+    ``"message"`` when ``status`` is ``"error"``, which happens only when every
+    attempted output failed. The contact sheet and manifest are always written.
+    """
 
     spatial_path = run_dir / "spatial.json"
     if not spatial_path.exists():
@@ -960,9 +1019,10 @@ def render_run(run_dir: Path) -> dict[str, Any]:
     warnings = warnings + raster_warnings
     contact_sheet = run_dir / "views" / "contact.png"
     contact_panels = _draw_with_pillow(contact_sheet, spatial, rasters=rasters)
+    status = _render_status(warnings, len(views) + len(sections) + len(rasters))
     manifest = {
         "schema_version": "1.0",
-        "status": "ok",
+        "status": status,
         "contact_sheet": str(contact_sheet),
         "views": views,
         "sections": sections,
@@ -972,15 +1032,19 @@ def render_run(run_dir: Path) -> dict[str, Any]:
     }
     manifest_path = run_dir / "views" / "render_manifest.json"
     write_json(manifest_path, manifest)
-    return {
-        "status": "ok",
+    payload: dict[str, Any] = {
+        "status": status,
         "contact_sheet": str(contact_sheet),
         "manifest": str(manifest_path),
         "views": [str(contact_sheet)]
         + [view["path"] for view in views]
         + [section["path"] for section in sections]
         + [raster["path"] for raster in rasters],
+        "warnings": warnings,
     }
+    if status == "error":
+        payload["message"] = "every render output failed; see render_view_failed warnings"
+    return payload
 
 
 DEFAULT_SHOT_VIEWS = ("iso", "side", "top")
@@ -999,6 +1063,12 @@ def render_shots(
     ``render``), else the single part.  One ``shaded_<camera>.png`` is written
     per requested view (default ``iso``/``side``/``top``) into ``out_dir``
     (default ``<run_dir>/views``).  ADR 0026.
+
+    Each camera is guarded (ADR 0063): a failed camera is left out of
+    ``shots`` with a ``render_view_failed`` warning, and ``status`` is
+    ``"error"`` (with ``"message"``) only when every requested camera failed.
+    Unknown view names or a bad light spec raise ``ValueError`` before any
+    file is written.
     """
 
     names = list(views) if views else list(DEFAULT_SHOT_VIEWS)
@@ -1031,11 +1101,18 @@ def render_shots(
     shots: list[dict[str, Any]] = []
     for name in names:
         target = target_dir / f"shaded_{name}.png"
-        _render_shaded(batches, target, project=SHADED_CAMERAS[name], light=lights[name])
+
+        def produce_shot(name=name, target=target) -> bool:
+            _render_shaded(batches, target, project=SHADED_CAMERAS[name], light=lights[name])
+            return True
+
+        if _guard_output(warnings, "shot", name, target, produce_shot) is None:
+            continue
         shots.append({"name": name, "camera": name, "path": str(target), "light": list(lights[name])})
 
-    return {
-        "status": "ok",
+    status = _render_status(warnings, len(shots))
+    payload: dict[str, Any] = {
+        "status": status,
         "source": export["path"],
         "label": export.get("label"),
         "shots": shots,
@@ -1043,3 +1120,6 @@ def render_shots(
         "warnings": warnings,
         "light": light,
     }
+    if status == "error":
+        payload["message"] = "every requested shot failed; see render_view_failed warnings"
+    return payload
