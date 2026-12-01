@@ -22,6 +22,7 @@ hand-modelled bent part needs its bends published with ``publish_feature``.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from math import sqrt
 from typing import Any
 
@@ -227,7 +228,7 @@ def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | N
     center_b = feature_b.get("center")
     if not center_a or not center_b:
         return None
-    distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b)))
+    distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b, strict=False)))
     return distance - _half_extent(feature_a) - _half_extent(feature_b)
 
 
@@ -383,7 +384,7 @@ def _rule_min_flange(rule, features, index, check):
     rule_blank_length = rule.get("blank_length")
 
     violations = []
-    for source, bends in by_object.items():
+    for bends in by_object.values():
         bends.sort(key=lambda entry: entry["position"])
         # A rule limit is resolved per owning object (thickness may differ), using
         # the same absolute-``min`` / ``factor * thickness`` forms as every rule.
@@ -411,7 +412,7 @@ def _rule_min_flange(rule, features, index, check):
         # or an unsorted publish order cannot scramble the segment lengths.
         boundaries.sort(key=lambda item: item[0])
 
-        for (start_pos, start_id), (end_pos, end_id) in zip(boundaries, boundaries[1:]):
+        for (start_pos, start_id), (end_pos, end_id) in pairwise(boundaries):
             length = end_pos - start_pos
             cited = [feature_id for feature_id in (start_id, end_id) if feature_id is not None]
             if not cited:

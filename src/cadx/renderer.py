@@ -10,7 +10,7 @@ from __future__ import annotations
 from math import sqrt
 from pathlib import Path
 import struct
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from cadx.files import read_json, write_json
 from cadx.shared import resolve_export_path
@@ -43,7 +43,7 @@ def _bounds_union(objects: list[dict[str, Any]]) -> dict[str, list[float]] | Non
         return None
     low = [min(vector[axis] for vector in mins) for axis in range(3)]
     high = [max(vector[axis] for vector in maxs) for axis in range(3)]
-    return {"min": low, "max": high, "size": [high_v - low_v for low_v, high_v in zip(low, high)]}
+    return {"min": low, "max": high, "size": [high_v - low_v for low_v, high_v in zip(low, high, strict=True)]}
 
 
 def _summary_line(spatial: dict[str, Any]) -> str:
@@ -231,7 +231,8 @@ def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]
     length = sqrt(sum(component * component for component in vector))
     if length == 0:
         return (0.0, 0.0, 0.0)
-    return tuple(component / length for component in vector)
+    x, y, z = vector
+    return (x / length, y / length, z / length)
 
 
 def _triangle_normal(vertices: list[tuple[float, float, float]]) -> tuple[float, float, float]:
@@ -271,7 +272,7 @@ def _read_binary_stl(path: Path) -> list[list[tuple[float, float, float]]]:
     return triangles
 
 
-def _project_iso(point: tuple[float, float, float]) -> tuple[float, float, float]:
+def _iso_projection(point: tuple[float, float, float]) -> tuple[float, float, float]:
     """Project a 3D point into deterministic isometric screen coordinates."""
 
     x, y, z = point
@@ -285,7 +286,29 @@ def _dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def _orthographic_projector(right, up, forward):
+class _Projector:
+    """A point projector that also carries its camera's view direction.
+
+    Calling it maps a model point to ``(screen_x, screen_y, depth)``. ``view``
+    is the unit vector from the model toward the camera, used by material
+    specular highlights (ADR 0027).
+    """
+
+    def __init__(
+        self,
+        project: Callable[[tuple[float, float, float]], tuple[float, float, float]],
+        view: tuple[float, float, float],
+    ) -> None:
+        self._project = project
+        self.view = view
+
+    def __call__(self, point: tuple[float, float, float]) -> tuple[float, float, float]:
+        return self._project(point)
+
+
+def _orthographic_projector(
+    right: tuple[float, float, float], up: tuple[float, float, float], forward: tuple[float, float, float]
+) -> _Projector:
     """Build a projector for an orthonormal camera basis (ADR 0026).
 
     ``screen_x = p·right`` and ``screen_y = -(p·up)`` — negated because image
@@ -299,13 +322,16 @@ def _orthographic_projector(right, up, forward):
     up = _normalize(up)
     forward = _normalize(forward)
 
-    def project(point):
+    def project(point: tuple[float, float, float]) -> tuple[float, float, float]:
         return (_dot(point, right), -_dot(point, up), _dot(point, forward))
 
-    # The camera's view direction, used by material specular highlights
-    # (ADR 0027). ``forward`` points from the model toward the camera.
-    project.view = forward
-    return project
+    # ``forward`` points from the model toward the camera: the view direction.
+    return _Projector(project, forward)
+
+
+# The legacy oblique iso projects along roughly (1, 1, 1); material specular
+# highlights (ADR 0027) use this as its view direction.
+_project_iso = _Projector(_iso_projection, _normalize((1.0, 1.0, 1.0)))
 
 
 # Named cameras for `cadx shots`.  ``iso`` is the exact legacy projection (not
@@ -318,10 +344,6 @@ SHADED_CAMERAS = {
     "front": _orthographic_projector((0, 1, 0), (0, 0, 1), (-1, 0, 0)),  # nose toward viewer
     "rear": _orthographic_projector((0, -1, 0), (0, 0, 1), (1, 0, 0)),  # tail toward viewer
 }
-
-# The legacy oblique iso projects along roughly (1, 1, 1); material specular
-# highlights (ADR 0027) use this as its view direction.
-_project_iso.view = _normalize((1.0, 1.0, 1.0))
 
 # The fixed light direction chosen in ADR 0011 (up-and-behind-left, tuned for
 # the iso view). `render` always uses it; `shots --light` can override it
@@ -347,11 +369,11 @@ def _resolve_shot_light(spec: Any, project: Any) -> tuple[float, float, float]:
         if len(parts) != 3:
             raise ValueError(f"light must be 'camera' or 'X,Y,Z', got {spec!r}")
         try:
-            vector = tuple(float(part) for part in parts)
+            vector = (float(parts[0]), float(parts[1]), float(parts[2]))
         except ValueError as exc:
             raise ValueError(f"light must be 'camera' or 'X,Y,Z', got {spec!r}") from exc
     elif isinstance(spec, (list, tuple)) and len(spec) == 3:
-        vector = tuple(float(component) for component in spec)
+        vector = (float(spec[0]), float(spec[1]), float(spec[2]))
     else:
         raise ValueError(f"light must be 'camera' or 'X,Y,Z', got {spec!r}")
     normalized = _normalize(vector)
@@ -370,8 +392,10 @@ def _shade_triangle(
     centroid: tuple[float, float, float],
     light: tuple[float, float, float],
     view: tuple[float, float, float],
-) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Shade one facet under a material spec; returns ``(fill, outline)``.
+
+    Both are RGB tuples with one entry per component of the spec's colors.
 
     With the legacy weights and zero specular this computes exactly the ADR
     0011 formula, so default-material output is unchanged. ``two_tone`` picks
@@ -392,7 +416,7 @@ def _shade_triangle(
     shaded = [component * intensity for component in color]
     specular = float(spec.get("specular", 0.0))
     if specular > 0.0:
-        half = _normalize(tuple(l + v for l, v in zip(light, view)))
+        half = _normalize((light[0] + view[0], light[1] + view[1], light[2] + view[2]))
         highlight = max(0.0, _dot(normal, half)) ** float(spec.get("shininess", 16))
         shaded = [component + (255.0 - component) * specular * highlight for component in shaded]
     fill = tuple(max(0, min(255, int(component))) for component in shaded)
@@ -404,8 +428,8 @@ def _composite_translucent(
     image: Any,
     scratch: Any,
     points_2d: list[tuple[float, float]],
-    fill: tuple[int, int, int, int],
-    outline: tuple[int, int, int, int],
+    fill: tuple[int, ...],
+    outline: tuple[int, ...],
 ) -> None:
     """Alpha-composite one translucent polygon onto an RGBA ``image`` in place.
 
@@ -828,6 +852,7 @@ def _write_projection_svg(shape: Any, target: Path, viewport_origin: tuple[int, 
     """
 
     from build123d import ExportSVG, LineType
+    from ezdxf.colors import RGB  # build123d's own color type; ezdxf ships with it
 
     shapes = [shape] if hasattr(shape, "project_to_viewport") else list(shape)
     shapes = [item for item in shapes if _nonempty(item)]
@@ -835,8 +860,8 @@ def _write_projection_svg(shape: Any, target: Path, viewport_origin: tuple[int, 
         return False
 
     exporter = ExportSVG(scale=10, margin=2, precision=SVG_PRECISION)
-    exporter.add_layer("Visible", line_color=(20, 20, 20))
-    exporter.add_layer("Hidden", line_color=(130, 130, 130), line_type=LineType.ISO_DOT)
+    exporter.add_layer("Visible", line_color=RGB(20, 20, 20))
+    exporter.add_layer("Hidden", line_color=RGB(130, 130, 130), line_type=LineType.ISO_DOT)
 
     for item in shapes:
         visible, hidden = item.project_to_viewport(
@@ -934,7 +959,11 @@ def _render_step_artifacts(
     for name, origin in VIEWPORTS.items():
         target = views_dir / f"{name}.svg"
         written = _guard_output(
-            warnings, "view", name, target, lambda: _write_projection_svg(shape, target, origin)
+            warnings,
+            "view",
+            name,
+            target,
+            lambda target=target, origin=origin: _write_projection_svg(shape, target, origin),
         )
         if not written:
             continue

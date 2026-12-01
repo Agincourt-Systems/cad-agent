@@ -64,7 +64,7 @@ def _with_bbox_size(obj: dict[str, Any]) -> dict[str, Any]:
 
     bbox = obj.setdefault("bbox", {})
     if "size" not in bbox and "min" in bbox and "max" in bbox:
-        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"])]
+        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"], strict=False)]
     return obj
 
 
@@ -78,7 +78,7 @@ def _bbox_dict(raw: Any) -> dict[str, list[float]]:
     return {
         "min": minimum,
         "max": maximum,
-        "size": [max_v - min_v for min_v, max_v in zip(minimum, maximum)],
+        "size": [max_v - min_v for min_v, max_v in zip(minimum, maximum, strict=True)],
     }
 
 
@@ -108,7 +108,7 @@ def _center_from_bbox(bbox: dict[str, list[float]]) -> list[float]:
 
     return [
         (min_value + max_value) / 2
-        for min_value, max_value in zip(bbox["min"], bbox["max"])
+        for min_value, max_value in zip(bbox["min"], bbox["max"], strict=False)
     ]
 
 
@@ -144,7 +144,7 @@ def _unit(vector: list[float]) -> list[float]:
 
 
 def _dot(left: list[float], right: list[float]) -> float:
-    return sum(a * b for a, b in zip(left, right))
+    return sum(a * b for a, b in zip(left, right, strict=False))
 
 
 def _perpendicular_basis(unit: list[float]) -> tuple[list[float], list[float]]:
@@ -179,9 +179,9 @@ def _is_convex(face: Any, axis: list[float]) -> bool:
     normal = vector_from(face.normal_at(0.5, 0.5))
     origin = vector_from(face.axis_of_rotation.position)
     unit = _unit(axis)
-    offset = [p - o for p, o in zip(point, origin)]
+    offset = [p - o for p, o in zip(point, origin, strict=True)]
     along = _dot(offset, unit)
-    radial = [component - along * u for component, u in zip(offset, unit)]
+    radial = [component - along * u for component, u in zip(offset, unit, strict=False)]
     return _dot(normal, radial) > 0
 
 
@@ -204,7 +204,7 @@ def _material_test(shape: Any) -> Callable[[list[float]], bool]:
 
     def inside(point: list[float]) -> bool:
         for bbox, classifier in solids:
-            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"])):
+            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"], strict=False)):
                 continue
             classifier.Perform(gp_Pnt(*point), 1e-6)
             if classifier.State() == TopAbs_IN or classifier.IsOnAFace():
@@ -229,12 +229,12 @@ def _end_is_open(
 
     unit = _unit(axis)
     distance = offset + (_END_PROBE_OFFSET if offset >= 0 else -_END_PROBE_OFFSET)
-    base = [c + distance * u for c, u in zip(center, unit)]
+    base = [c + distance * u for c, u in zip(center, unit, strict=False)]
     first, second = _perpendicular_basis(unit)
     ring = radius - min(_END_PROBE_OFFSET, radius / 2)
     for step in range(_END_PROBE_COUNT):
         angle = 2 * pi * step / _END_PROBE_COUNT
-        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second)]):
+        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=False)]):
             return False
     return True
 
@@ -262,7 +262,7 @@ def _plane_feature(face: Any, label: str, index: int) -> dict[str, Any]:
 def _axes_parallel(axis_a: list[float], axis_b: list[float]) -> bool:
     """True when two direction vectors point along the same line (either sense)."""
 
-    dot = sum(a * b for a, b in zip(axis_a, axis_b))
+    dot = sum(a * b for a, b in zip(axis_a, axis_b, strict=False))
     norm_a = sqrt(sum(a * a for a in axis_a))
     norm_b = sqrt(sum(b * b for b in axis_b))
     if norm_a == 0 or norm_b == 0:
@@ -288,8 +288,8 @@ def _same_axis_line(cyl_a: dict[str, Any], cyl_b: dict[str, Any]) -> bool:
     if norm == 0:
         return False
     unit = [component / norm for component in axis]
-    delta = [pa - pb for pa, pb in zip(cyl_a["axis_pos"], cyl_b["axis_pos"])]
-    along = sum(d * u for d, u in zip(delta, unit))
+    delta = [pa - pb for pa, pb in zip(cyl_a["axis_pos"], cyl_b["axis_pos"], strict=False)]
+    along = sum(d * u for d, u in zip(delta, unit, strict=False))
     perpendicular_squared = sum(d * d for d in delta) - along * along
     return sqrt(max(perpendicular_squared, 0.0)) <= 1e-3
 
@@ -442,7 +442,7 @@ def _detected_topology_features(
                 through = all(
                     _end_is_open(inside, center, axis, sense * extent / 2, radius) for sense in (1.0, -1.0)
                 )
-            feature = {
+            feature: dict[str, Any] = {
                 "kind": "cylindrical_boss" if convex else "cylindrical_hole",
                 "source_object": f"obj.{label}",
                 "center": center,
@@ -477,7 +477,7 @@ def _detected_topology_features(
     slot_candidates = partial_cylinders
     if bend_radii:
         arc_flags = _bend_arc_flags(partial_cylinders, bend_radii)
-        slot_candidates = [cyl for cyl, is_arc in zip(partial_cylinders, arc_flags) if not is_arc]
+        slot_candidates = [cyl for cyl, is_arc in zip(partial_cylinders, arc_flags, strict=True) if not is_arc]
     detected.extend(_slot_features(slot_candidates, label))
     id_counters: dict[str, int] = {}
     for feature in detected:
@@ -581,13 +581,13 @@ def _center_distance(explicit_center: list[float], detected: dict[str, Any]) -> 
     """
 
     detected_center = detected["center"]
-    delta = [explicit_c - detected_c for explicit_c, detected_c in zip(explicit_center, detected_center)]
+    delta = [explicit_c - detected_c for explicit_c, detected_c in zip(explicit_center, detected_center, strict=False)]
     axis = _coerce_point(detected.get("axis")) if detected.get("kind") in _AXIAL_KINDS else None
     if axis is not None:
         length = sqrt(sum(component * component for component in axis))
         if length > 0:
             unit = [component / length for component in axis]
-            axial = sum(d * a for d, a in zip(delta, unit))
+            axial = sum(d * a for d, a in zip(delta, unit, strict=False))
             radial_squared = sum(d * d for d in delta) - axial * axial
             return sqrt(max(radial_squared, 0.0))
     return sqrt(sum(d * d for d in delta))
@@ -641,7 +641,7 @@ def _authored_sheet_hole_radii(
         if feature.get("kind") != "cylindrical_hole":
             continue
         source = feature.get("source_object")
-        if source not in sheet_sources:
+        if not isinstance(source, str) or source not in sheet_sources:
             continue
         diameter = feature.get("diameter")
         if diameter is None:
@@ -678,7 +678,8 @@ def _is_sheet_hole_redetection(
         return False
     if detected.get("kind") not in _AXIAL_KINDS:  # cylindrical_hole / cylindrical_boss
         return False
-    radii = authored_radii.get(detected.get("source_object"))
+    source = detected.get("source_object")
+    radii = authored_radii.get(source) if isinstance(source, str) else None
     if not radii:
         return False
     diameter = detected.get("diameter")
@@ -918,7 +919,9 @@ def _assembly_center_of_mass(
     # of mass weights and volume weights.
     all_have_density = all(density is not None for _, _, density, _ in qualifying)
     contributions = [
-        (volume * density if all_have_density else volume, center)
+        # ``density is not None`` always holds when all_have_density; it is
+        # spelled out so the type checker sees the narrowing.
+        (volume * density if all_have_density and density is not None else volume, center)
         for volume, center, density, _ in qualifying
     ]
     total = sum(weight for weight, _ in contributions)
@@ -949,6 +952,7 @@ def _assembly_center_of_mass(
         parts = [
             (volume, center, density, inertia)
             for volume, center, density, inertia in qualifying
+            if inertia is not None  # always true under the guard; narrows the type
         ]
         # ADR 0037: make the aggregate self-describing. Its units follow the same
         # weighting decision that produced it — a mass moment in g*mm^2 when every

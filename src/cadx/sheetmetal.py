@@ -480,7 +480,7 @@ def bend_chain(
     # With no holes this is exactly the pre-ADR-0040 profile; holes are subtracted
     # as inner wires (algebra-mode ``-=``) so ExportDXF emits them on the cut layer
     # with the outline.
-    flat_profile = Pos(developed_length / 2.0, 0) * Rectangle(developed_length, width)
+    flat_profile: Any = Pos(developed_length / 2.0, 0) * Rectangle(developed_length, width)
     for hole in resolved_holes:
         cx, cy = hole["center"][0], hole["center"][1]
         if hole["kind"] == "cylindrical_hole":
