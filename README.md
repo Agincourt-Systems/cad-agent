@@ -198,13 +198,46 @@ comparing something:
   property the check needs, a kernel error) fails alone with an `error`, and
   the other checks still evaluate. An entry with no `id` is reported as
   `check[<position>]`.
-- A `dimension`, `topology`, or `clearance` check with none of `equals`,
-  `min`, `max` fails; so does a `manufacturability` check that names an
-  unknown rule, and a `stability` check that sets `min_tip_angle_deg` without
-  a positive `com_height`.
+- Every check is validated against the key table below before it runs
+  (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
+  required key, a value of the wrong kind, or none of the "at least one of"
+  keys fails that check with an `error` that names the key, suggests the
+  closest allowed key, and lists the allowed keys. Sub-checks of a
+  `parametric` check are validated before any set runs.
+- A `manufacturability` check that names an unknown rule fails, and so does a
+  `stability` check that sets `min_tip_angle_deg` without a positive
+  `com_height`.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
   failure) fails the check; it is not counted as "no overlap".
 - `report.md` prints the `error` of each failed check.
+
+Allowed keys per check type. Every check also needs `id` and `type`, and may
+carry the free-text annotations `description` and `note` (also allowed inside
+selectors, `region`, and rule entries). "num" is a number (not a boolean);
+"num?" and "list?" also accept `null`.
+
+| `type` | Required | Optional | At least one of |
+|---|---|---|---|
+| `dimension`, `topology` | `target` (str) | `equals`, `min`, `max`, `tolerance` (num); `frame` (`world`, `part`) | `equals`, `min`, `max` |
+| `clearance` | `between` (list of 2 str) | `equals`, `min`, `max`, `tolerance` (num); `method` (`aabb`, `exact`) | `equals`, `min`, `max` |
+| `feature_count` | — | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
+| `feature_dimension` | `property` (str) | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
+| `feature_alignment` | `features` (list of 2 selectors) | `tolerance`, `diameter_tolerance` (num) | — |
+| `interference` | — | `between` (list), `tolerance` (num) | — |
+| `center_of_mass` | — | `target` (str), `expected` (list), `region` (`min`, `max` lists), `tolerance` (num) | `expected`, `region` |
+| `stability` | `support` (list) | `target` (str), `min_margin` (num), `com_height` (num?), `min_tip_angle_deg` (num) | — |
+| `view_cone` | `apex` (point or reference), `axis` (list), `half_angle_deg` (num), `targets` (list) | `occluders` (list?) | — |
+| `bend` | — | `count`, `angle`, `inside_radius`, `tolerance` (num); `direction` (`up`, `down`); `object` (str) | — |
+| `manufacturability` | — | `rules` (list of rule entries), `thickness` (num?), `material` (any), `object`, `kind` (str), `exclude_detected` (bool), `frame` (`flat`, `folded`), `blank_length`, `blank_width` (num?) | — |
+| `parametric` | `params` (list of mappings) | `checks` (list of checks), `fail_on_range_violation` (bool) | — |
+
+A selector takes `id`, `kind`, and `source_object` (all str). A
+`manufacturability` rule entry takes `rule` (required), `min` (num?),
+`factor` (num), and `severity` (`fail`, `warn`); a `min_flange` entry also
+takes `blank_length` (num?). An entry whose `rule` is not a known rule is
+reported by name and its other keys are not judged. `frame: folded` names the
+default bounding-box frame. The keys of a parameter set are design
+parameters and are not judged.
 
 A `parametric` example:
 

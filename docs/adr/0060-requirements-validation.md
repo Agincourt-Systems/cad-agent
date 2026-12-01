@@ -102,4 +102,35 @@ rejected; validation raises for a known type.
 
 ## After Action Report
 
-Pending.
+All success criteria are met. `tests/test_requirements_validation.py` has 46
+tests. The first 37 were written before the validator: with a stub that
+accepted everything, 27 failed and 10 passed (the 10 pin that valid checks,
+annotations, nullable values, and unknown DFM rule names are not rejected, and
+that unknown types raise). Nine more cases were added after the
+implementation to cover the remaining validator branches.
+
+- The typos named in the criteria each fail their check with the key named
+  and a suggestion; the neighbouring check passes.
+- A malformed parametric sub-check fails the parametric check before any set
+  runs, and the earlier `sweeps/<id>/` directory survives.
+- An unknown `type`, including `symmetry` and `visual`, still raises.
+- An extraction script validated 172 checks found in `tests/`, `src/`,
+  README, and `docs/`. It rejected 26. Each one is a deliberately invalid test
+  input, a check-result record rather than a requirement (`test_publish.py`),
+  an f-string fragment the extractor could not render
+  (`test_rom_enforcement.py`; the real file validates and its tests pass), or
+  one aspirational example in `docs/specs/agentic-cad-harness-spec.md`: a
+  `manufacturability` check with top-level `rule: min_wall_thickness`. That
+  rule does not exist, and the same example file uses the unimplemented type
+  `assembly_clearance`, which already raises, so the file never evaluated.
+  The check used to pass vacuously and now fails naming `rule`.
+  `test_readme_and_starter_examples_validate` pins the README and the
+  `cadx init` starter.
+- `test_evaluator_robustness.py`, `test_graceful_evaluation.py`,
+  `test_view_cone.py` (missing `axis`), and `test_part_frame_dimensions.py`
+  (unknown `frame`) pass with unchanged assertions; their messages now come
+  from the validator.
+
+The removed guards are listed in decision 7. The non-numeric `half_angle_deg`
+branch of `_check_view_cone` was also removed, because the table types the key
+as a number.
