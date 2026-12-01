@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cadx.publish import AlreadyPublishedError, build_plan, execute_plan
+from cadx.apexmesh import AlreadyPublishedError, build_plan, execute_plan
 
 RUN_NAME = "0042"
 PROJECT_DIR = "chupacabra-configuration"
@@ -206,7 +206,7 @@ class FakeClient:
 
 class TestExecutePlan:
     def test_sequencing_artifacts_then_bom_then_finish(self, tmp_path, monkeypatch):
-        import cadx.publish as publish_mod
+        import cadx.apexmesh as publish_mod
         monkeypatch.setattr(publish_mod, "_api_error_type", lambda: FakeApiError)
         plan = build_plan(make_run_dir(tmp_path))
         client = FakeClient()
@@ -240,7 +240,7 @@ class TestExecutePlan:
         assert result["run_id"].startswith("run-")
 
     def test_revision_conflict_reuses_existing_revision(self, tmp_path, monkeypatch):
-        import cadx.publish as publish_mod
+        import cadx.apexmesh as publish_mod
         monkeypatch.setattr(publish_mod, "_api_error_type", lambda: FakeApiError)
         plan = build_plan(make_run_dir(tmp_path))
         client = FakeClient(conflict_revisions={(f"part-SCS-100", RUN_NAME)})

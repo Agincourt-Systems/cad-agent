@@ -211,7 +211,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 "(pip install -e ../apexmesh/clients/python)",
             })
             return 2
-        from cadx.publish import AlreadyPublishedError, build_plan, execute_plan
+        from cadx.apexmesh import AlreadyPublishedError, build_plan, execute_plan
 
         if (args.project is None) == (args.project_id is None):
             _print({"status": "error", "message": "provide exactly one of --project / --project-id"})
