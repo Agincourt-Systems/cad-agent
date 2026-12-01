@@ -84,3 +84,23 @@ Today the agent learns about an iteration through environment variables:
   few seconds with `agent_timeout`, exit 1, and its child process is dead.
 - Failure: any existing loop test changes outcome, or a timed-out agent's
   process group survives.
+
+## After Action Report
+
+- **Failed run handed to the agent.** `test_failed_run_is_handed_to_the_agent_which_repairs_it`:
+  a syntax-error design is repaired by the agent, which saw
+  `CADX_RUN_STATUS=error` and a `diagnostics.json` with `status: error`; the
+  loop passes on iteration 2. Met.
+- **Final status.** Always-failing runs end as `error`/`run_failed` after the
+  full iteration limit, exit 1. Met.
+- **Render failure.** A raising `render_run` yields one `render_failed`
+  warning; the evaluation passes and decides the result. Met.
+- **Agent timeout.** `sleep 60 & ...; wait` with a 1 s limit stops the loop
+  in about 1 s with `agent_timeout`; the backgrounded child is dead. The CLI
+  option works end to end; `-1` is an argparse error (exit 2); 0 disables the
+  limit. Met.
+- **No regression.** `tests/test_loop_orchestration.py` and
+  `tests/test_end_to_end_agent_loop.py` pass unchanged.
+- **Red evidence.** `tests/test_loop_robustness.py` (9 tests): 7 failed
+  before the change; the 2 that passed pin unchanged behavior (no warning on
+  a good render; argparse already exits 2 on the then-unknown option).

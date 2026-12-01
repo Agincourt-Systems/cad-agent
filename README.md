@@ -102,6 +102,31 @@ option value (`shots --views`/`--light`, `publish` without exactly one of
 `--project`/`--project-id`), or a missing optional dependency (`publish`
 without `apexmesh-client`).
 
+### `cadx loop`
+
+Each iteration runs the design, renders it, and evaluates it. It stops with
+`pass` at the first passing evaluation. Otherwise, while iterations remain,
+it runs `--agent-command` in the working directory and starts the next
+iteration. The agent reads the iteration from environment variables:
+`CADX_ITERATION`, `CADX_LAST_RUN_DIR`, `CADX_RUN_STATUS` (`ok`, `error`, or
+`timeout`), `CADX_DIAGNOSTICS_PATH` (the run's `diagnostics.json`, which
+holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
+(`fail`, or the run status when the run failed), `CADX_REPORT_PATH`, and
+`CADX_CHECKS_PATH` (both empty when the run failed).
+
+- A failed run (syntax error, exception in `build`, timeout) is passed to the
+  agent so it can repair it; the loop does not stop there.
+- A render error is recorded as a `render_failed` entry in the iteration's
+  `warnings` and the evaluation still runs.
+- `--agent-timeout-seconds` (default 1800, 0 disables) limits each agent
+  call. On timeout the agent's whole process group is killed, the agent
+  record has `status: "agent_timeout"`, and the loop stops.
+
+The result `reason` is `checks_passed` (exit 0), or `max_iterations`,
+`run_failed` (the limit was reached on a failed run; `status` is the run
+status), `agent_failed` (non-zero agent exit), or `agent_timeout` (all exit
+1). `artifacts/loop.json` records every iteration.
+
 ## Artifact Contract
 
 Each successful run creates:

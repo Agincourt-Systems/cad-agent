@@ -19,7 +19,7 @@ from cadx.compare import compare_runs
 from cadx.evaluate import evaluate_run, sweep_run
 from cadx.files import ParamsFileError, init_project
 from cadx.inspector import inspect_run
-from cadx.loop import loop_until_done
+from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
 from cadx.renderer import render_run, render_shots
 from cadx.runner import run_design
 
@@ -41,6 +41,15 @@ def _params_arg(args: argparse.Namespace) -> tuple[Path, bool]:
     if args.params is None:
         return _DEFAULT_PARAMS, False
     return args.params, True
+
+
+def _non_negative_seconds(text: str) -> float:
+    """Parse a duration option; argparse turns the error into exit 2."""
+
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {text}")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -122,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
     loop_parser.add_argument("--agent-command")
     loop_parser.add_argument("--max-iterations", type=int, default=3)
     loop_parser.add_argument("--timeout-seconds", type=float, default=30)
+    loop_parser.add_argument(
+        "--agent-timeout-seconds",
+        type=_non_negative_seconds,
+        default=DEFAULT_AGENT_TIMEOUT_SECONDS,
+        help="kill the agent command's process group after this many seconds; 0 disables (ADR 0062)",
+    )
 
     return parser
 
@@ -217,6 +232,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.max_iterations,
             args.timeout_seconds,
             params_required=params_required,
+            agent_timeout_seconds=args.agent_timeout_seconds,
         )
         _print(payload)
         return 0 if payload["status"] == "pass" else 1
