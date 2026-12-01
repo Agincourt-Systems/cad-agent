@@ -212,9 +212,7 @@ _BAD_LABELS = [
     "nul\x00byte",
     "tab\tchar",
     "new\nline",
-    "1plate",
-    "_plate",
-    "plate-a",
+    "-plate",
     "plaqueé",
     "x" * 129,
 ]
@@ -232,8 +230,19 @@ def test_publishers_reject_unsafe_labels(clean_registry, publisher, label):
 
 
 @pytest.mark.parametrize("publisher", sorted(_PUBLISHERS))
-@pytest.mark.parametrize("label", ["plate", "main_bracket", "bracketA", "bad2", "flexure_clamp_1", "x" * 128])
-def test_publishers_accept_labels_in_use(clean_registry, publisher, label):
+@pytest.mark.parametrize("label", [
+        "plate",
+        "main_bracket",
+        "bracketA",
+        "bad2",
+        "flexure_clamp_1",
+        "x" * 128,
+        # Safe as a file name and in obj.<label>, and common in part names.
+        "motor-mount",
+        "2020_rail",
+        "_jig",
+    ],)
+def test_publishers_accept_safe_labels(clean_registry, publisher, label):
     _PUBLISHERS[publisher](label)
 
 

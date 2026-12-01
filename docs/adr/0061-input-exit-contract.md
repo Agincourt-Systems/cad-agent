@@ -51,10 +51,17 @@ boundary:
    existing code already follows this except for `evaluate`; the README
    documents it in one table.
 5. **Label rule.** `publish`, `publish_flat`, and `publish_sheet_metal` reject
-   a label that is not a string matching `^[A-Za-z][A-Za-z0-9_]*$` with at
-   most 128 characters, by raising `ValueError` at the design line, before the
-   duplicate-label check. The message is
-   `label <repr> is invalid: a label must start with an ASCII letter and contain only ASCII letters, digits, and underscores (at most 128 characters), because it is used as the export file name <label>.<ext> and in obj.<label> references`.
+   a label that is not a string matching `^[A-Za-z0-9_][A-Za-z0-9_-]*$` with
+   at most 128 characters, by raising `ValueError` at the design line, before
+   the duplicate-label check. The message is
+   `label <repr> is invalid: a label must contain only ASCII letters, digits, underscores, and hyphens, and must not start with a hyphen (at most 128 characters), because it is used as the export file name <label>.<ext> and in obj.<label> references`.
+   The first draft of this decision was the strictest rule that admitted every
+   label in use (`^[A-Za-z][A-Za-z0-9_]*$`). It was widened before merge:
+   hyphens and a leading digit or underscore are safe in a file name and in an
+   `obj.<label>` reference and are common in part names (`motor-mount`,
+   `2020_rail`), so rejecting them would cost design edits and buy no safety.
+   A leading hyphen stays rejected because the file would look like a
+   command-line option.
    This rule rejects every case the brief lists (non-strings, empty string,
    surrounding whitespace, `/` and `\`, `.` and `..`, a leading dot, NUL and
    control characters) and also `.` anywhere, which would split an
@@ -67,8 +74,8 @@ Before fixing the rule, every literal label in `tests/`, `README.md`, `docs/`,
 and the `cadx init` starter was listed (about 70 distinct labels such as
 `plate`, `base`, `main_bracket`, `bracketA`, `bad2`), plus the designs under
 `~/code` that use cadx (labels such as `flexure_clamp_1`, `bracket_{xn}_{yn}`,
-`guide_post_{index}`). All match `^[A-Za-z][A-Za-z0-9_]*$`. Auto feature ids
-`<label>_bend_<n>` and `<label>_hole_<n>` stay valid identifiers under it.
+`guide_post_{index}`). All match the rule. Auto feature ids
+`<label>_bend_<n>` and `<label>_hole_<n>` stay free of `.`, `/`, and whitespace under it.
 The evaluator splits references on `.`, so a dot in a label was already
 unusable in checks.
 

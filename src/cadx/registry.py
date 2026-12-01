@@ -65,8 +65,9 @@ _MATE_KIND_POSES: dict[str, tuple[str, ...]] = {
 
 # ADR 0061: a label becomes the export file name ``<label>.<ext>`` and the
 # ``obj.<label>`` reference, which the evaluator splits on ".". The allowlist
-# is the strictest rule that admitted every label in use when it was chosen.
-_LABEL_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+# admits what is safe in both roles; a leading hyphen is excluded because a
+# file named like a command-line option is a hazard for every later tool.
+_LABEL_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 _LABEL_MAX_LENGTH = 128
 
 
@@ -79,8 +80,8 @@ def _require_safe_label(label: Any) -> None:
         or _LABEL_PATTERN.fullmatch(label) is None
     ):
         raise ValueError(
-            f"label {label!r} is invalid: a label must start with an ASCII letter and contain "
-            f"only ASCII letters, digits, and underscores (at most {_LABEL_MAX_LENGTH} characters), "
+            f"label {label!r} is invalid: a label must contain only ASCII letters, digits, "
+            f"underscores, and hyphens, and must not start with a hyphen (at most {_LABEL_MAX_LENGTH} characters), "
             "because it is used as the export file name <label>.<ext> and in obj.<label> references"
         )
 
@@ -205,7 +206,7 @@ def publish(
     from a full CAD kernel installation.
 
     ``label`` must be unique among published objects (including sheet-metal
-    parts) and match ``[A-Za-z][A-Za-z0-9_]*`` with at most 128 characters
+    parts) and match ``[A-Za-z0-9_][A-Za-z0-9_-]*`` with at most 128 characters
     (ADR 0061); a repeated or unsafe label raises :class:`ValueError`.
 
     ``placement`` is an optional build123d ``Location`` that positions the part

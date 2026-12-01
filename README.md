@@ -169,10 +169,10 @@ Labels must be unique within a run: a second `publish` or
 `ValueError` at that design line, because each export is written to
 `<label>.<ext>` and each check resolves `obj.<label>`. For the same reason
 `publish`, `publish_flat`, and `publish_sheet_metal` accept only a label that
-starts with an ASCII letter and contains only ASCII letters, digits, and
-underscores, at most 128 characters (`plate`, `bracket_2`); any other label
-(`a/b`, `..`, `.hidden`, `a.b`, `plate-a`, `" plate"`) raises a `ValueError`
-naming it.
+contains only ASCII letters, digits, underscores, and hyphens, does not start
+with a hyphen, and has at most 128 characters (`plate`, `bracket_2`,
+`motor-mount`, `2020_rail`); any other label (`a/b`, `..`, `.hidden`, `a.b`,
+`-plate`, `" plate"`) raises a `ValueError` naming it.
 
 `diagnostics.json` lists every export the run actually wrote; treat it as the
 authoritative artifact index.
