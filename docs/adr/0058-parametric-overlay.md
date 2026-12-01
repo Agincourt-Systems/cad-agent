@@ -78,4 +78,21 @@ record; `runner.py` needs a change.
 
 ## After Action Report
 
-Pending.
+All success criteria are met. `tests/test_parametric_overlay.py` adds 5 tests;
+all 5 failed before the change (the kernel case observed bbox z 4.0) and pass
+after it (13.46). `cadx sweep` gives the same overlaid result because both
+commands reach `_run_param_set` through `_check_parametric`. A run directory
+with no `params.resolved.yaml`, or one that is not a mapping, reports
+`base_params: null` and a `warning`, and its sets run as before.
+
+No `runner.py` change was needed: `params.resolved.yaml` has been written by
+every `cadx run` since ADR 0001.
+
+One existing assertion input changed, as the failure criterion allows:
+`tests/test_parametric.py::test_parametric_set_run_failure_is_recorded` used
+the empty set `{}` to make the design raise on a missing `width`. Under the
+overlay that set inherits the run's `width: 40` and passes, so the set is now
+`{width: not_a_number}`; the assertions are unchanged. The parametric tests in
+`test_kinematic_joints.py`, `test_rom_enforcement.py`,
+`test_graceful_evaluation.py`, and `test_evaluator_robustness.py` pass
+unchanged.

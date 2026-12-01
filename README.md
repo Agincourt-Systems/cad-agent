@@ -210,6 +210,14 @@ checks:
         max: 44
 ```
 
+Each set overlays the parameters the run was executed with (ADR 0058): a
+parameter the set does not name keeps the run's value from
+`params.resolved.yaml`, and a set that names it overrides it (a shallow merge).
+The record's `base_params` holds that base, and each set's `params` is the set
+as written. A run directory without a usable `params.resolved.yaml` runs each
+set with its own parameters only and reports `base_params: null` with a
+`warning`.
+
 Each set re-runs the run's `source_snapshot.py` with the original design
 directory on `sys.path`, so a design may import sibling modules (for example
 `from _shared import box`). The `<check id>` directory name is the id with

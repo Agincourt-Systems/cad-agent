@@ -929,7 +929,7 @@ def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
 def _run_param_set(
     run_dir: Path, params: dict[str, Any], sweep_root: Path, timeout: float
 ) -> tuple[Path, str, list[dict[str, Any]]]:
-    """Re-run the design's source snapshot with one parameter set.
+    """Re-run the design's source snapshot with the full parameter mapping ``params``.
 
     The swept design is the run's own ``source_snapshot.py``, so the geometry the
     sweep evaluates matches the geometry the original run produced. The snapshot
@@ -950,6 +950,24 @@ def _run_param_set(
     write_yaml(params_path, params)
     payload = run_design(run_dir / "source_snapshot.py", params_path, sweep_root, timeout, import_dir)
     return Path(payload["artifact_dir"]), payload["status"], payload.get("errors", [])
+
+
+def _base_params(run_dir: Path) -> dict[str, Any] | None:
+    """Return the parameters the run executed with, or ``None`` if unrecorded.
+
+    ``params.resolved.yaml`` is written before the worker starts and is what
+    the worker hands the design, so it is the run's parameter record (ADR
+    0058). A directory without it, or with a file that is not a mapping, gives
+    ``None``; the caller then runs each set with its own parameters only.
+    """
+
+    path = run_dir / "params.resolved.yaml"
+    if not path.exists():
+        return None
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if loaded is None:
+        return {}
+    return loaded if isinstance(loaded, dict) else None
 
 
 def _range_violations(set_run_dir: Path) -> list[dict[str, Any]]:
@@ -1003,7 +1021,9 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     evaluated against that set's ``spatial.json``. The aggregate passes only when
     every set passes. The sweep directory is cleared each evaluation so re-running
     is idempotent; its name is the check id made path-safe by
-    :func:`_sweep_dir_name`.
+    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058);
+    the record's ``base_params`` is that base, or ``None`` with a ``warning``
+    when the run directory has no parameter record.
     """
 
     import shutil
@@ -1022,9 +1042,15 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     # requested); when on, a swept pose outside its declared range fails its set.
     fail_on_range = bool(check.get("fail_on_range_violation", False))
 
+    # ADR 0058: each set overlays the run's own parameters, so a parameter the
+    # set does not name keeps the value the run was executed with.
+    base_params = _base_params(run_dir)
+
     sets: list[dict[str, Any]] = []
     for params in param_sets:
-        set_run_dir, status, errors = _run_param_set(run_dir, params, sweep_root, timeout)
+        set_run_dir, status, errors = _run_param_set(
+            run_dir, {**(base_params or {}), **params}, sweep_root, timeout
+        )
         if status != "ok":
             # Carry the worker's error type and message (traceback dropped to
             # keep checks.json compact; it stays in the set's diagnostics.json).
@@ -1050,14 +1076,21 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
         sets.append(set_record)
 
     passed = sum(1 for entry in sets if entry["status"] == "pass")
-    return {
+    result: dict[str, Any] = {
         "id": check["id"],
         "type": "parametric",
         "status": "pass" if sets and passed == len(sets) else "fail",
         "passed": passed,
         "total": len(sets),
+        "base_params": base_params,
         "sets": sets,
     }
+    if base_params is None:
+        result["warning"] = (
+            "run directory has no usable params.resolved.yaml; "
+            "each set ran with its own parameters only"
+        )
+    return result
 
 
 def _view_cone_error(check: dict[str, Any], error: str) -> dict[str, Any]:
