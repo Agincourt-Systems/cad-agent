@@ -1,0 +1,161 @@
+# ADR 0066 — Convex/concave cylinder classification and merge of detected facts
+
+- **Status:** accepted
+- **Date:** 2026-12-01
+- **Source:** LOG.md, 2026-11-24 full code review, proposals 8 and 9
+
+## Motivation
+
+**Classification (proposal 8).** `inspector._detected_topology_features`
+names a full cylindrical face `cylindrical_hole` when its axial extent spans
+the part's bounding box along the axis, and `cylindrical_boss` otherwise. That
+test cannot tell material outside the surface (a boss) from material around it
+(a hole). Three different features get the same label:
+
+- a real boss standing proud of a face (`cylindrical_boss`, correct);
+- a blind 8 mm hole in a 20 mm block (`cylindrical_boss`, wrong);
+- a 6 mm through hole in the 4 mm flange of a 60 x 30 L bracket
+  (`cylindrical_boss`, wrong, because the flange is shorter than the part).
+
+The reverse error also exists: a solid shaft, whose cylinder spans the part,
+is reported as a `cylindrical_hole` with `through: true`. The DFM rules in
+`dfm.py` hide the first error by treating every `cylindrical_boss` as a hole
+(`_CYLINDRICAL` feeds `hole_to_edge`, `min_web`, and `hole_to_bend`), so a
+real boss near an edge fails `hole_to_edge`, while `min_hole_diameter` (which
+reads only `cylindrical_hole`) never sees a blind hole at all.
+
+**Merge (proposal 9).** `inspector._merge_features` keeps an explicit
+publication and drops the detected feature that confirms it (ADR 0012). The
+detected record carries facts the publication often omits: `axis`, `through`,
+and now `convex` and `depth`. The `cadx init` starter publishes its two holes
+with only `diameter` and `center`, so a `feature_alignment` check on them fails
+with "has no usable 'axis'" although detection measured that axis.
+
+## Decision
+
+1. **`convex` on every detected full cylinder.** The face's outward surface
+   normal at its parametric midpoint (`Face.normal_at(0.5, 0.5)`, which honours
+   the face orientation) is compared with the radial direction from the axis to
+   that point. A positive dot product means the normal points away from the
+   axis: material is inside the surface, the cylinder is convex. Otherwise it is
+   concave. Partial cylinders (slot ends, fillets, bend arcs) are not reported
+   as features and do not get the flag; slot records are unchanged.
+
+2. **Kind from convexity, not from span.** A convex full cylinder is a
+   `cylindrical_boss` with `height` (its axial extent) and `through: false`. A
+   concave full cylinder is a `cylindrical_hole` whatever its depth.
+
+3. **`through` means open at both ends.** For each end of a concave cylinder,
+   eight probe points are placed 0.001 mm beyond the end along the axis, on a
+   circle of radius `r - 0.001 mm` around it. The end is open when no probe
+   lies inside any solid of the shape (`Solid.is_inside`). `through` is true
+   when both ends are open. A hole that is not through also reports `depth`,
+   its axial extent in mm. The probes sit just inside the wall rather than on
+   the axis so that a shoulder closes the end:
+   - Through hole in a flange of a larger part: `through: true`.
+   - Blind hole: `through: false`, `depth` = drilled depth.
+   - Counterbore: the narrow bore opens into the counterbore at one end and
+     out of the part at the other, so `through: true`. The wide counterbore
+     ends on the annular shoulder, so `through: false` and `depth` is the
+     counterbore depth. In words: `through` on the wide part says whether the
+     counterbore cylinder itself is open at both ends, not whether a fastener
+     passes through the part; the narrow bore answers that.
+   - Countersink: conical faces are not detected. The cylindrical part of a
+     countersunk hole opens into the cone, so it is `through: true` when the
+     hole goes through.
+   - An enclosed cylindrical cavity: `through: false`.
+   The probes use the same axis-aligned frame as the full-cylinder test, so a
+   tilted part keeps its classification (the 2026-11-24 fix).
+
+   Explicit hole publications, including the ADR 0040 `holes=` records
+   (`cylindrical_hole`, `axis=[0,0,1]`, `through=True` in the flat-pattern
+   frame), are not touched by detection and keep their meaning. Their folded
+   re-detections now arrive as `cylindrical_hole` rather than
+   `cylindrical_boss`; the ADR 0051 suppression already accepts both kinds.
+
+4. **What changes in records.** Through holes in plates, real bosses, slots,
+   and planar datums keep their kinds, values, and ids; each full-cylinder
+   record gains `convex`. These records change kind:
+   - blind holes, holes through a flange shorter than the part, and both
+     cylinders of a counterbore: `cylindrical_boss` (with `height`) becomes
+     `cylindrical_hole` (with `depth` when not through);
+   - convex cylinders that span the part (a shaft, a pin):
+     `cylindrical_hole` with `through: true` becomes `cylindrical_boss` with
+     `through: false` and `height`.
+   Detected ids are `feat.auto_<label>_<kind>_<n>`, with `n` counted per kind
+   in face order. A reclassified feature therefore changes its own id (for
+   example `feat.auto_block_cylindrical_boss_1` becomes
+   `feat.auto_block_cylindrical_hole_1`), and later features of both kinds on
+   the same part renumber. `cadx bom` hole counts now include blind holes.
+
+5. **DFM rules stop treating a boss as a hole.** `hole_to_edge` and `min_web`
+   consider `cylindrical_hole` and `slot`; `hole_to_bend` considers
+   `cylindrical_hole`. `min_hole_diameter` already read only
+   `cylindrical_hole`. A real boss is no longer measured by hole rules; a blind
+   hole is, because it is now a `cylindrical_hole`. Rule names and their
+   parameters are unchanged.
+
+6. **Merge keeps explicit values and adds detected facts.** When a detected
+   feature confirms an explicit one (the ADR 0012 match), the explicit record
+   keeps every key it states and gains each detected key it lacks, except
+   `id`, `kind`, `detected`, and `source_object`. The added keys are listed,
+   sorted, in `detected_fields`, which is present only when at least one key
+   was added.
+   - `detected` is excluded because `exclude_detected: true` (ADR 0051) would
+     otherwise drop the publication.
+   - `source_object` is excluded because matching ignores position along the
+     axis, so an unsourced publication can match coaxial holes on several
+     stacked parts; attributing it to the first one would be a guess.
+   - Matching still compares against the publication as stated, so a fact
+     added by one detection cannot change which later detections match. A
+     second confirming detection fills only keys that are still missing.
+   - The ADR 0051 folded-frame re-detection of an authored sheet hole adds no
+     facts: its axis and center are in the folded frame, the publication's in
+     the flat frame.
+   A publication that detection does not confirm is unchanged.
+
+## Options considered
+
+- **Convexity by point probe** (is a point just outside the surface, radially,
+  inside the solid?). Equivalent on valid solids, but costs a classifier call
+  per face. The face orientation is already in the BREP; used instead.
+- **`through` from an on-axis probe** at each end. Simpler, but the axis of a
+  counterbore's wide part runs into the narrow bore, so the wide part would be
+  `through: true` with nothing to say it is blind. Rejected for the ring of
+  probes near the wall.
+- **`through` from the bounding-box span** (current). Wrong for any hole in a
+  part longer than the hole; the defect being fixed.
+- **Keep bosses in the DFM hole rules.** Keeps a real boss failing
+  `hole_to_edge`. The compensation existed only for misclassified holes.
+- **Merge by replacing the publication with the detected record.** Loses the
+  stable explicit id and authored values. Rejected; explicit values always win.
+- **Copy every detected key including `source_object`.** Rejected for the
+  stacked-part ambiguity above.
+
+## Success criteria
+
+- A blind hole is a `cylindrical_hole` with `convex: false`,
+  `through: false`, and the drilled `depth`; a boss is a `cylindrical_boss`
+  with `convex: true`; a hole through a short flange is
+  `cylindrical_hole`, `through: true`; a counterbore gives a through narrow
+  bore and a blind wide bore; a shaft is a `cylindrical_boss`.
+- Every tilted-placement property in `tests/test_tilted_feature_detection.py`
+  holds with the new classification.
+- Each of `hole_to_edge`, `min_web`, `hole_to_bend`, and `min_hole_diameter`
+  ignores a boss and measures a blind hole.
+- The `cadx init` starter's holes reach `spatial.json` with a usable `axis`
+  and `detected_fields`, and a `feature_alignment` check on them evaluates
+  (no `error`) with the evaluator unchanged.
+- An explicit value is never overwritten; an unconfirmed publication is
+  byte-identical; `detected` and `source_object` are never copied.
+- The listed feature, DFM, and contract test files pass.
+
+## Failure criteria
+
+- Any change to slot, planar-datum, or plate through-hole records other than
+  the added `convex` key.
+- A tilted placement that changes a feature's kind, `through`, `depth`, or
+  `height`.
+- A publication whose stated value is replaced by a detected one.
+- An edit to `evaluate.py`, `cli.py`, `runner.py`, `registry.py`, or
+  `sheetmetal.py`.
