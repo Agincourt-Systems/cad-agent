@@ -7,6 +7,7 @@ load or visually inspect the underlying geometry.
 
 from __future__ import annotations
 
+import difflib
 import re
 from pathlib import Path
 from math import acos, atan2, degrees, sqrt
@@ -14,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from cadx.dfm import evaluate_manufacturability
+from cadx.dfm import _RULES, evaluate_manufacturability
 from cadx.files import read_json, write_json, write_yaml
 
 
@@ -50,22 +51,12 @@ def _numeric_expectation(check: dict[str, Any]) -> Any:
     return expected
 
 
-def _missing_expectation_error(check: dict[str, Any]) -> str | None:
-    """Return an error when a numeric check states nothing to compare against.
-
-    ``_numeric_status`` treats each of ``equals``/``min``/``max`` as optional, so
-    a check carrying none of them (most often a typo such as ``equal:``) would
-    pass with nothing compared. Callers fail the check with this message
-    instead, so a gate can never go green on an unstated requirement.
-    """
-
-    if any(key in check for key in ("equals", "min", "max")):
-        return None
-    return "check declares none of 'equals', 'min', 'max'; there is nothing to compare"
-
-
 def _numeric_status(observed: float, check: dict[str, Any]) -> bool:
-    """Evaluate equals/min/max numeric clauses with optional tolerance."""
+    """Evaluate equals/min/max numeric clauses with optional tolerance.
+
+    Each clause is optional here; validation (ADR 0060) guarantees a numeric
+    check carries at least one, so a check never passes with nothing compared.
+    """
 
     tolerance = float(check.get("tolerance", 0))
     if "equals" in check and not _within_tolerance(float(observed), float(check["equals"]), tolerance):
@@ -151,37 +142,27 @@ def _part_frame_target(check: dict[str, Any]) -> tuple[str | None, dict[str, Any
     time), so ``obj.x.bbox.size.y`` becomes ``obj.x.bbox_local.size.y``. Any
     other value fails the one check loudly with a descriptive error rather than
     silently measuring in the wrong frame — the exact failure D-025 removes.
+    An unknown ``frame`` value is rejected earlier, by validation (ADR 0060).
 
     Returns ``(effective_target, None)`` on success or ``(None, error_record)``.
     """
 
-    frame = check.get("frame", "world")
     target = check["target"]
-    if frame == "world":
+    # Validation (ADR 0060) restricts ``frame`` to "world" or "part".
+    if check.get("frame", "world") == "world":
         return target, None
-    if frame == "part":
-        # Redirect the bbox segment to bbox_local; only the first match is
-        # rewritten so a label literally named "bbox" cannot be corrupted.
-        segments = target.split(".")
-        rewritten = False
-        for index, segment in enumerate(segments):
-            if segment == "bbox":
-                segments[index] = "bbox_local"
-                rewritten = True
-                break
-        if not rewritten:
-            return None, {
-                "id": check["id"],
-                "type": check["type"],
-                "status": "fail",
-                "error": f"frame 'part' requires a bbox target; {target!r} has no 'bbox' segment",
-            }
-        return ".".join(segments), None
+    # Redirect the bbox segment to bbox_local; only the first match is
+    # rewritten so a label literally named "bbox" cannot be corrupted.
+    segments = target.split(".")
+    for index, segment in enumerate(segments):
+        if segment == "bbox":
+            segments[index] = "bbox_local"
+            return ".".join(segments), None
     return None, {
         "id": check["id"],
         "type": check["type"],
         "status": "fail",
-        "error": f"unsupported frame {frame!r}; expected 'world' or 'part'",
+        "error": f"frame 'part' requires a bbox target; {target!r} has no 'bbox' segment",
     }
 
 
@@ -194,9 +175,6 @@ def _check_scalar_target(spatial: dict[str, Any], check: dict[str, Any]) -> dict
     # Resolve against the (possibly frame-rewritten) target without mutating the
     # caller's check dict.
     check = {**check, "target": effective_target}
-    missing = _missing_expectation_error(check)
-    if missing is not None:
-        return {"id": check["id"], "type": check["type"], "status": "fail", "error": missing}
     observed, error = _resolve_dimension_or_error(spatial, check)
     if error is not None:
         return error
@@ -254,9 +232,6 @@ def _check_clearance(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
             continue
         if label not in objects:
             problems.append(f"no object {label!r}")
-    missing = _missing_expectation_error(check)
-    if missing is not None:
-        problems.append(missing)
     if problems:
         return {
             "id": check["id"],
@@ -337,9 +312,6 @@ def _check_exact_clearance(run_dir: Path, check: dict[str, Any]) -> dict[str, An
     """Evaluate exact BREP clearance from exported STEP artifacts."""
 
     left_ref, right_ref = check["between"]
-    missing = _missing_expectation_error(check)
-    if missing is not None:
-        return _exact_clearance_failure(check, missing)
     try:
         left_label = _label_from_ref(left_ref)
         right_label = _label_from_ref(right_ref)
@@ -378,38 +350,67 @@ def _check_exact_clearance(run_dir: Path, check: dict[str, Any]) -> dict[str, An
     }
 
 
-def _check_feature_count(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
-    """Count features by kind, such as cylindrical holes."""
+def _feature_selector(check: dict[str, Any]) -> dict[str, Any]:
+    """Return the effective feature selector of a feature check (ADR 0059).
 
-    observed = sum(1 for feature in spatial.get("features", []) if feature.get("kind") == check["kind"])
-    expected = check["equals"]
+    ``selector`` uses the :func:`_resolve_features` grammar; a top-level
+    ``kind`` is shorthand for ``selector.kind`` (the original ``feature_count``
+    form). Raises ``ValueError`` when both name a kind, because it is unclear
+    which one the author meant.
+    """
+
+    selector = dict(check.get("selector") or {})
+    if "kind" in check:
+        if "kind" in selector:
+            raise ValueError("give 'kind' either at the top level or in 'selector', not both")
+        selector["kind"] = check["kind"]
+    return selector
+
+
+def _select_features(spatial: dict[str, Any], selector: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return every feature matching ``selector``; no match is an empty list."""
+
+    features = spatial.get("features", [])
+    if "id" in selector:
+        return [feature for feature in features if feature.get("id") == selector["id"]]
+    kind = selector.get("kind")
+    source = selector.get("source_object")
+    return [
+        feature
+        for feature in features
+        if (kind is None or feature.get("kind") == kind)
+        and (source is None or feature.get("source_object") == source)
+    ]
+
+
+def _check_feature_count(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
+    """Count the selected features against ``equals``/``min``/``max`` (ADR 0059)."""
+
+    selected = _select_features(spatial, _feature_selector(check))
     return {
         "id": check["id"],
         "type": "feature_count",
-        "status": "pass" if observed == expected else "fail",
-        "observed": observed,
-        "expected": expected,
+        "status": "pass" if _numeric_status(len(selected), check) else "fail",
+        "observed": len(selected),
+        "expected": _numeric_expectation(check),
     }
 
 
 def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate a property across all features selected by kind."""
+    """Judge a property of every selected feature against ``equals``/``min``/``max``.
 
-    selector = check.get("selector", {})
-    selected = [
-        feature
-        for feature in spatial.get("features", [])
-        if selector.get("kind") is None or feature.get("kind") == selector["kind"]
-    ]
+    An empty selection fails: there is nothing to judge.
+    """
+
+    selected = _select_features(spatial, _feature_selector(check))
     property_name = check["property"]
     observed = [feature.get(property_name) for feature in selected]
-    expected = check["equals"]
     tolerance = check.get("tolerance", 0)
     result = {
         "id": check["id"],
         "type": "feature_dimension",
         "observed": observed,
-        "expected": expected,
+        "expected": _numeric_expectation(check),
         "tolerance": tolerance,
     }
     # A selected feature may simply not carry the property (or carry a
@@ -426,9 +427,7 @@ def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> 
                 f"feature {feature.get('id')!r} has no numeric {property_name!r} (got {value!r})"
             )
             return result
-    passed = bool(values) and all(
-        _within_tolerance(value, float(expected), float(tolerance)) for value in values
-    )
+    passed = bool(values) and all(_numeric_status(value, check) for value in values)
     result["status"] = "pass" if passed else "fail"
     return result
 
@@ -442,19 +441,9 @@ def _resolve_features(spatial: dict[str, Any], selector: dict[str, Any]) -> tupl
     than relying on detection order being identical across parts.
     """
 
-    features = spatial.get("features", [])
+    matches = _select_features(spatial, selector)
     if "id" in selector:
-        matches = [feature for feature in features if feature.get("id") == selector["id"]]
         return matches, None if matches else f"no feature with id {selector['id']!r}"
-
-    kind = selector.get("kind")
-    source = selector.get("source_object")
-    matches = [
-        feature
-        for feature in features
-        if (kind is None or feature.get("kind") == kind)
-        and (source is None or feature.get("source_object") == source)
-    ]
     return matches, None if matches else f"no feature matching {selector!r}"
 
 
@@ -648,12 +637,20 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
             "overlaps": [],
             "tolerance": tolerance,
         }
+    fallback_reason = None
     try:
         step_index = _step_export_index(run_dir)
-    except Exception:
+    except Exception as exc:
         step_index = {}
+        fallback_reason = f"no readable diagnostics.json to find STEP exports: {exc}"
 
-    use_exact = len(selected) >= 2 and all(obj["label"] in step_index for obj in selected)
+    # ADR 0059: the method is chosen per check, never per pair, and recorded.
+    without_step = [obj["label"] for obj in selected if obj["label"] not in step_index]
+    if len(selected) < 2:
+        fallback_reason = "fewer than two objects selected; no pair to measure"
+    elif without_step and fallback_reason is None:
+        fallback_reason = "every pair uses bounding-box overlap because some objects have no STEP export"
+    use_exact = fallback_reason is None
     pairs: list[list[str]] = []
     overlaps: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -703,10 +700,14 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
         "id": check["id"],
         "type": "interference",
         "status": "pass" if not pairs and not errors else "fail",
+        "method": "exact" if use_exact else "aabb",
         "pairs": pairs,
         "overlaps": overlaps,
         "tolerance": tolerance,
     }
+    if not use_exact:
+        result["fallback_reason"] = fallback_reason
+        result["objects_without_step"] = without_step
     if errors:
         result["error"] = "; ".join(errors)
     return result
@@ -882,14 +883,34 @@ def _check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     return result
 
 
-def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
+def _check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | None = None) -> dict[str, Any]:
     """Assert sheet-metal bends from ``bends.json`` (ADR 0016).
 
     Optional clauses: ``count`` (exact bend count), and ``angle`` /
     ``inside_radius`` / ``direction`` which require at least one bend matching the
     value (numeric clauses within ``tolerance``). A run with no bend table fails
     with a descriptive error rather than raising.
+
+    ``object: obj.<label>`` restricts every clause to that part's bend rows
+    (ADR 0059). The label must be an object in ``spatial``; a typo would
+    otherwise read as a part with no bends.
     """
+
+    label = None
+    if "object" in check:
+        ref = check["object"]
+        try:
+            label = _label_from_ref(ref)
+        except (ValueError, AttributeError):
+            label = None
+        if label is None or label not in _object_index(spatial or {}):
+            return {
+                "id": check["id"],
+                "type": "bend",
+                "status": "fail",
+                "object": ref,
+                "error": f"no object {ref!r}; expected obj.<label> of a published part",
+            }
 
     try:
         table = read_json(run_dir / "bends.json")
@@ -903,6 +924,8 @@ def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
         }
 
     bends = table.get("bends", [])
+    if label is not None:
+        bends = [bend for bend in bends if bend.get("label") == label]
     tolerance = float(check.get("tolerance", 0))
     passed = True
     if "count" in check:
@@ -917,19 +940,22 @@ def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
         passed = passed and any(bend.get("direction") == check["direction"] for bend in bends)
 
     expected = {key: check[key] for key in ("count", "angle", "inside_radius", "direction") if key in check}
-    return {
+    result = {
         "id": check["id"],
         "type": "bend",
         "status": "pass" if passed else "fail",
         "observed": {"count": len(bends), "bends": bends},
         "expected": expected,
     }
+    if label is not None:
+        result["object"] = check["object"]
+    return result
 
 
 def _run_param_set(
     run_dir: Path, params: dict[str, Any], sweep_root: Path, timeout: float
 ) -> tuple[Path, str, list[dict[str, Any]]]:
-    """Re-run the design's source snapshot with one parameter set.
+    """Re-run the design's source snapshot with the full parameter mapping ``params``.
 
     The swept design is the run's own ``source_snapshot.py``, so the geometry the
     sweep evaluates matches the geometry the original run produced. The snapshot
@@ -950,6 +976,24 @@ def _run_param_set(
     write_yaml(params_path, params)
     payload = run_design(run_dir / "source_snapshot.py", params_path, sweep_root, timeout, import_dir)
     return Path(payload["artifact_dir"]), payload["status"], payload.get("errors", [])
+
+
+def _base_params(run_dir: Path) -> dict[str, Any] | None:
+    """Return the parameters the run executed with, or ``None`` if unrecorded.
+
+    ``params.resolved.yaml`` is written before the worker starts and is what
+    the worker hands the design, so it is the run's parameter record (ADR
+    0058). A directory without it, or with a file that is not a mapping, gives
+    ``None``; the caller then runs each set with its own parameters only.
+    """
+
+    path = run_dir / "params.resolved.yaml"
+    if not path.exists():
+        return None
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if loaded is None:
+        return {}
+    return loaded if isinstance(loaded, dict) else None
 
 
 def _range_violations(set_run_dir: Path) -> list[dict[str, Any]]:
@@ -1003,7 +1047,9 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     evaluated against that set's ``spatial.json``. The aggregate passes only when
     every set passes. The sweep directory is cleared each evaluation so re-running
     is idempotent; its name is the check id made path-safe by
-    :func:`_sweep_dir_name`.
+    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058);
+    the record's ``base_params`` is that base, or ``None`` with a ``warning``
+    when the run directory has no parameter record.
     """
 
     import shutil
@@ -1022,9 +1068,15 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     # requested); when on, a swept pose outside its declared range fails its set.
     fail_on_range = bool(check.get("fail_on_range_violation", False))
 
+    # ADR 0058: each set overlays the run's own parameters, so a parameter the
+    # set does not name keeps the value the run was executed with.
+    base_params = _base_params(run_dir)
+
     sets: list[dict[str, Any]] = []
     for params in param_sets:
-        set_run_dir, status, errors = _run_param_set(run_dir, params, sweep_root, timeout)
+        set_run_dir, status, errors = _run_param_set(
+            run_dir, {**(base_params or {}), **params}, sweep_root, timeout
+        )
         if status != "ok":
             # Carry the worker's error type and message (traceback dropped to
             # keep checks.json compact; it stays in the set's diagnostics.json).
@@ -1050,14 +1102,21 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
         sets.append(set_record)
 
     passed = sum(1 for entry in sets if entry["status"] == "pass")
-    return {
+    result: dict[str, Any] = {
         "id": check["id"],
         "type": "parametric",
         "status": "pass" if sets and passed == len(sets) else "fail",
         "passed": passed,
         "total": len(sets),
+        "base_params": base_params,
         "sets": sets,
     }
+    if base_params is None:
+        result["warning"] = (
+            "run directory has no usable params.resolved.yaml; "
+            "each set ran with its own parameters only"
+        )
+    return result
 
 
 def _view_cone_error(check: dict[str, Any], error: str) -> dict[str, Any]:
@@ -1235,9 +1294,8 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     """
 
     # --- Validate the cone axis. --------------------------------------------
-    axis = check.get("axis")
-    if axis is None:
-        return _view_cone_error(check, "missing 'axis'; a view_cone needs a direction [x, y, z]")
+    # ``axis``, ``half_angle_deg``, and ``apex`` are required keys (ADR 0060).
+    axis = check["axis"]
     if not isinstance(axis, (list, tuple)) or len(axis) != 3:
         return _view_cone_error(check, f"axis {axis!r} is not a 3-vector")
     try:
@@ -1249,20 +1307,13 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
         return _view_cone_error(check, f"axis {axis!r} is zero-length; a direction is required")
 
     # --- Validate the half-angle. -------------------------------------------
-    if "half_angle_deg" not in check:
-        return _view_cone_error(check, "missing 'half_angle_deg'")
-    try:
-        half_angle_deg = float(check["half_angle_deg"])
-    except (TypeError, ValueError):
-        return _view_cone_error(check, f"half_angle_deg {check['half_angle_deg']!r} is not numeric")
+    half_angle_deg = float(check["half_angle_deg"])  # validated as a number
     if not 0 < half_angle_deg <= 180:
         return _view_cone_error(
             check, f"half_angle_deg {check['half_angle_deg']!r} must be in (0, 180]"
         )
 
     # --- Resolve the apex point. --------------------------------------------
-    if "apex" not in check:
-        return _view_cone_error(check, "missing 'apex'")
     apex, error = _resolve_point(spatial, check["apex"])
     if error is not None:
         return _view_cone_error(check, f"could not resolve apex: {error}")
@@ -1355,6 +1406,266 @@ class UnsupportedCheckType(ValueError):
     """
 
 
+# --- Requirement validation (ADR 0060) ---------------------------------------
+#
+# A value kind is one of the strings in ``_KIND_NAMES`` or ``"any"``, a tuple
+# of allowed literal values (an enumeration), or a nested ``_Schema`` for a
+# mapping. A trailing ``?`` also accepts ``null``; it is used only where the
+# evaluator already reads ``null`` as "absent".
+
+_KIND_NAMES = {
+    "number": "a number",
+    "string": "a string",
+    "bool": "true or false",
+    "list": "a list",
+    "pair": "a list of two items",
+    "mapping": "a mapping",
+}
+
+
+class _Schema:
+    """Key table for one check type or one nested mapping (ADR 0060).
+
+    ``required`` and ``optional`` map each key to its value kind. ``one_of``
+    names keys of which at least one must be present. ``items`` maps a
+    list-valued key to the kind of each of its entries.
+    """
+
+    def __init__(
+        self,
+        required: dict[str, Any] | None = None,
+        optional: dict[str, Any] | None = None,
+        one_of: tuple[str, ...] = (),
+        items: dict[str, Any] | None = None,
+    ) -> None:
+        self.required = required or {}
+        # Free-text annotations are accepted everywhere (ADR 0060 decision 6).
+        self.optional = {**(optional or {}), "description": "any", "note": "any"}
+        self.one_of = one_of
+        self.items = items or {}
+
+    @property
+    def allowed(self) -> list[str]:
+        return sorted({*self.required, *self.optional})
+
+
+_NUMERIC_CLAUSES = {"equals": "number", "min": "number", "max": "number", "tolerance": "number"}
+_EXPECTATION = ("equals", "min", "max")
+_SELECTOR = _Schema(optional={"id": "string", "kind": "string", "source_object": "string"})
+_RULE_BASE = {"min": "number?", "factor": "number", "severity": ("fail", "warn")}
+# Rule-specific keys: dfm reads ``rule["blank_length"]`` only in min_flange.
+_RULE_EXTRA = {"min_flange": {"blank_length": "number?"}}
+# Item kinds with their own validators in ``_item_problems``.
+_SUB_CHECK = "sub-check"
+_DFM_RULE = "dfm-rule"
+
+_CHECK_SCHEMAS: dict[str, _Schema] = {
+    "dimension": _Schema(
+        required={"target": "string"},
+        optional={**_NUMERIC_CLAUSES, "frame": ("world", "part")},
+        one_of=_EXPECTATION,
+    ),
+    "topology": _Schema(
+        required={"target": "string"},
+        optional={**_NUMERIC_CLAUSES, "frame": ("world", "part")},
+        one_of=_EXPECTATION,
+    ),
+    "clearance": _Schema(
+        required={"between": "pair"},
+        optional={**_NUMERIC_CLAUSES, "method": ("aabb", "exact")},
+        one_of=_EXPECTATION,
+    ),
+    "feature_count": _Schema(
+        optional={**_NUMERIC_CLAUSES, "kind": "string", "selector": _SELECTOR},
+        one_of=_EXPECTATION,
+    ),
+    "feature_dimension": _Schema(
+        required={"property": "string"},
+        optional={**_NUMERIC_CLAUSES, "kind": "string", "selector": _SELECTOR},
+        one_of=_EXPECTATION,
+    ),
+    "feature_alignment": _Schema(
+        required={"features": "pair"},
+        optional={"tolerance": "number", "diameter_tolerance": "number"},
+        items={"features": _SELECTOR},
+    ),
+    "interference": _Schema(optional={"between": "list", "tolerance": "number"}),
+    "center_of_mass": _Schema(
+        optional={
+            "target": "string",
+            "expected": "list",
+            "region": _Schema(required={"min": "list", "max": "list"}),
+            "tolerance": "number",
+        },
+        one_of=("expected", "region"),
+    ),
+    "stability": _Schema(
+        required={"support": "list"},
+        optional={
+            "target": "string",
+            "min_margin": "number",
+            "com_height": "number?",
+            "min_tip_angle_deg": "number",
+        },
+    ),
+    "view_cone": _Schema(
+        required={"apex": "any", "axis": "list", "half_angle_deg": "number", "targets": "list"},
+        optional={"occluders": "list?"},
+    ),
+    "bend": _Schema(
+        optional={
+            "count": "number",
+            "angle": "number",
+            "inside_radius": "number",
+            "direction": ("up", "down"),
+            "tolerance": "number",
+            "object": "string",
+        }
+    ),
+    "manufacturability": _Schema(
+        optional={
+            "rules": "list",
+            "thickness": "number?",
+            "material": "any",
+            "object": "string",
+            "kind": "string",
+            "exclude_detected": "bool",
+            # dfm treats any value but "flat" as the folded (bbox) frame;
+            # "folded" names that default so it can be written explicitly.
+            "frame": ("flat", "folded"),
+            "blank_length": "number?",
+            "blank_width": "number?",
+        },
+        items={"rules": _DFM_RULE},
+    ),
+    "parametric": _Schema(
+        required={"params": "list"},
+        optional={"checks": "list", "fail_on_range_violation": "bool"},
+        items={"params": "mapping", "checks": _SUB_CHECK},
+    ),
+}
+
+
+def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
+    """Return why ``value`` does not match ``kind``, or ``None`` if it does."""
+
+    if isinstance(kind, str) and kind.endswith("?"):
+        if value is None:
+            return None
+        kind = kind[:-1]
+    if kind == "any":
+        return None
+    if isinstance(kind, tuple):
+        if value in kind:
+            return None
+        return f"{name} must be one of {', '.join(repr(option) for option in kind)}; got {value!r}"
+    if isinstance(kind, _Schema):
+        kind = "mapping"
+    ok = {
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "string": isinstance(value, str),
+        "bool": isinstance(value, bool),
+        "list": isinstance(value, list),
+        "pair": isinstance(value, list) and len(value) == 2,
+        "mapping": isinstance(value, dict),
+    }[kind]
+    return None if ok else f"{name} must be {_KIND_NAMES[kind]}; got {value!r}"
+
+
+def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list[str]:
+    """Validate one mapping against ``schema``; return every problem found.
+
+    ``label`` names the mapping in the allowed-keys message (``"dimension"``,
+    ``"selector"``). Raises :class:`UnsupportedCheckType` only for a parametric
+    sub-check of an unknown type.
+    """
+
+    problems: list[str] = []
+    allowed = schema.allowed
+    key_problem = False
+    for key in entry:
+        if key not in schema.required and key not in schema.optional:
+            key_problem = True
+            close = difflib.get_close_matches(str(key), allowed, n=1, cutoff=0.6)
+            hint = f" (did you mean {close[0]!r}?)" if close else ""
+            problems.append(f"unknown key {key!r}{hint}")
+    for key in schema.required:
+        if key not in entry:
+            key_problem = True
+            problems.append(f"missing required key {key!r}")
+    if schema.one_of and not any(key in entry for key in schema.one_of):
+        problems.append(
+            f"check declares none of {', '.join(repr(key) for key in schema.one_of)}; there is nothing to compare"
+        )
+    for key, kind in {**schema.required, **schema.optional}.items():
+        if key not in entry:
+            continue
+        problem = _kind_problem(f"key {key!r}", entry[key], kind)
+        if problem is not None:
+            problems.append(problem)
+            continue
+        if isinstance(kind, _Schema):
+            problems.extend(f"{key}: {nested}" for nested in _schema_problems(entry[key], kind, key))
+        if key in schema.items:
+            for index, item in enumerate(entry[key]):
+                problems.extend(_item_problems(item, schema.items[key], f"{key}[{index}]"))
+    if key_problem:
+        problems.append(f"allowed keys for {label}: {', '.join(allowed)}")
+    return problems
+
+
+def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
+    """Validate one entry of a list-valued key; ``label`` is e.g. ``rules[0]``."""
+
+    if kind == _SUB_CHECK:
+        error = _validate_check(item, nested=True)
+        if error is None:
+            return []
+        name = item.get("id") if isinstance(item, dict) else None
+        return [f"{label} ({name!r}): {error}" if name is not None else f"{label}: {error}"]
+    if kind == _DFM_RULE:
+        if not isinstance(item, dict):
+            return [f"{label} must be a mapping; got {item!r}"]
+        name = item.get("rule")
+        if not isinstance(name, str) or name not in _RULES:
+            # dfm reports a missing or unknown rule name while the known rules
+            # in the same check still run; the keys of such an entry cannot be
+            # judged without knowing the rule.
+            return []
+        rule_schema = _Schema(required={"rule": "string"}, optional={**_RULE_BASE, **_RULE_EXTRA.get(name, {})})
+        return [f"{label}: {problem}" for problem in _schema_problems(item, rule_schema, f"rule {name!r}")]
+    if isinstance(kind, _Schema):
+        if not isinstance(item, dict):
+            return [f"{label} must be a mapping; got {item!r}"]
+        return [f"{label}: {problem}" for problem in _schema_problems(item, kind, "a feature selector")]
+    problem = _kind_problem(label, item, kind)
+    return [problem] if problem else []
+
+
+def _validate_check(check: Any, nested: bool = False) -> str | None:
+    """Validate one requirement entry against ``_CHECK_SCHEMAS`` (ADR 0060).
+
+    Returns ``None`` when the entry is valid, or one error string naming every
+    problem. A ``type`` missing from the table returns ``None`` so dispatch
+    raises :class:`UnsupportedCheckType` as before; inside a parametric check
+    (``nested``) such a sub-check raises here, before any set runs.
+    """
+
+    if not isinstance(check, dict):
+        return f"check must be a mapping, got {type(check).__name__}: {check!r}"
+    missing = [key for key in ("id", "type") if key not in check]
+    if missing:
+        return f"check is missing required key(s) {missing}"
+    schema = _CHECK_SCHEMAS.get(check["type"])
+    if schema is None:
+        if nested:
+            raise UnsupportedCheckType(f"unsupported check type {check['type']!r}")
+        return None
+    body = {key: value for key, value in check.items() if key not in ("id", "type")}
+    problems = _schema_problems(body, schema, str(check["type"]))
+    return "; ".join(problems) if problems else None
+
+
 def _evaluate_check(
     spatial: dict[str, Any],
     check: Any,
@@ -1396,6 +1707,9 @@ def _evaluate_check(
             "error": f"check is missing required key(s) {missing}",
         }
     try:
+        invalid = _validate_check(check)
+        if invalid is not None:
+            return {"id": check["id"], "type": check["type"], "status": "fail", "error": invalid}
         return _dispatch_check(spatial, check, run_dir, timeout)
     except UnsupportedCheckType:
         raise
@@ -1436,7 +1750,7 @@ def _dispatch_check(
     if check_type == "view_cone":
         return _check_view_cone(spatial, check)
     if check_type == "bend":
-        return _check_bend(run_dir, check)
+        return _check_bend(run_dir, check, spatial)
     if check_type == "manufacturability":
         return evaluate_manufacturability(spatial, check)
     if check_type == "parametric":

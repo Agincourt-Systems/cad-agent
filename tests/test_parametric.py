@@ -270,7 +270,7 @@ checks:
     type: parametric
     params:
       - {width: 38}
-      - {}
+      - {width: not_a_number}
     checks:
       - id: width_in_range
         type: dimension
@@ -288,7 +288,8 @@ checks:
     checks = json.loads((run_dir / "checks.json").read_text(encoding="utf-8"))
     sweep = next(c for c in checks["checks"] if c["id"] == "stack_up")
     assert sweep["status"] == "fail"
-    # The set whose design raised (missing width) carries a non-ok run_status and
+    # The set whose design raised (non-numeric width; an empty set would inherit
+    # the run's width under ADR 0058) carries a non-ok run_status and
     # no sub-checks, rather than crashing the whole evaluation.
     errored = [s for s in sweep["sets"] if s.get("run_status") not in (None, "ok")]
     assert errored

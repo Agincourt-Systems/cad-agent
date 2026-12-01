@@ -88,7 +88,8 @@ def _evaluate(tmp_path: Path, checks: list, exports: list[dict] | None = None) -
 _GOOD = {"id": "good", "type": "dimension", "target": "obj.left.bbox.size.x", "equals": 10}
 
 _MALFORMED = [
-    pytest.param({"id": "bad", "type": "feature_count", "kind": "cylindrical_hole", "min": 1}, id="feature_count-no-equals"),
+    # ``minimum`` is not an expectation key (ADR 0059 made ``min`` a valid one).
+    pytest.param({"id": "bad", "type": "feature_count", "kind": "cylindrical_hole", "minimum": 1}, id="feature_count-no-equals"),
     pytest.param({"id": "bad", "type": "feature_dimension", "selector": {"kind": "cylindrical_hole"}}, id="feature_dimension-no-property"),
     pytest.param({"id": "bad", "type": "center_of_mass", "target": "assembly"}, id="center_of_mass-no-expected"),
     pytest.param({"id": "bad", "type": "stability"}, id="stability-no-support"),

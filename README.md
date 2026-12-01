@@ -251,10 +251,20 @@ check `type`s:
 - `clearance` — minimum gap between two objects; AABB by default, exact BREP with
   `method: exact`. An unknown label or a reference without `obj.` fails that
   check with an `error` naming it; the rest of the file still evaluates.
-- `feature_count` — number of features of a `kind` (e.g. `cylindrical_hole`).
-- `feature_dimension` — a property across features selected by kind.
+- `feature_count` — number of selected features against `equals` or a
+  `min`/`max` range (ADR 0059).
+- `feature_dimension` — a `property` of every selected feature against
+  `equals` or a `min`/`max` range with `tolerance`; an empty selection fails.
+  Both feature checks select with `selector: {id}` or
+  `selector: {kind, source_object}` (either key optional; `source_object` is
+  `obj.<label>`), the grammar `feature_alignment` uses. A top-level `kind` is
+  shorthand for `selector.kind`; giving both fails the check. No selector
+  selects every feature.
 - `feature_alignment` — two features (holes) are coaxial and diameter-compatible.
-- `interference` — no pair of solids overlaps (BREP intersection volume).
+- `interference` — no pair of solids overlaps (BREP intersection volume). The
+  record's `method` is `exact` when every selected object has a STEP export.
+  Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
+  record adds `fallback_reason` and `objects_without_step`.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
 - `stability` — the projected center of mass lies inside a support polygon.
 - `view_cone` — targets lie inside a field-of-view cone (apex point, `axis`
@@ -267,6 +277,9 @@ check `type`s:
   failing target names its worst point, angle, and reason
   (`angle_exceeds_half_angle` / `behind_apex` / `occluded`).
 - `bend` — sheet-metal bend count/angle/radius/direction from `bends.json`.
+  Without `object` the clauses span every sheet-metal part in the run; with
+  `object: obj.<label>` they judge only that part's bends. An `object` that is
+  not a published part fails the check with an `error`.
 - `manufacturability` — laser/sheet DFM rules (min hole diameter, slot width,
   web, hole-to-edge, bend radius, hole-to-bend, min flange) parameterized by
   thickness. Each rule's limit is an absolute `min` (mm) or `factor * thickness`.
@@ -315,13 +328,46 @@ comparing something:
   property the check needs, a kernel error) fails alone with an `error`, and
   the other checks still evaluate. An entry with no `id` is reported as
   `check[<position>]`.
-- A `dimension`, `topology`, or `clearance` check with none of `equals`,
-  `min`, `max` fails; so does a `manufacturability` check that names an
-  unknown rule, and a `stability` check that sets `min_tip_angle_deg` without
-  a positive `com_height`.
+- Every check is validated against the key table below before it runs
+  (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
+  required key, a value of the wrong kind, or none of the "at least one of"
+  keys fails that check with an `error` that names the key, suggests the
+  closest allowed key, and lists the allowed keys. Sub-checks of a
+  `parametric` check are validated before any set runs.
+- A `manufacturability` check that names an unknown rule fails, and so does a
+  `stability` check that sets `min_tip_angle_deg` without a positive
+  `com_height`.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
   failure) fails the check; it is not counted as "no overlap".
 - `report.md` prints the `error` of each failed check.
+
+Allowed keys per check type. Every check also needs `id` and `type`, and may
+carry the free-text annotations `description` and `note` (also allowed inside
+selectors, `region`, and rule entries). "num" is a number (not a boolean);
+"num?" and "list?" also accept `null`.
+
+| `type` | Required | Optional | At least one of |
+|---|---|---|---|
+| `dimension`, `topology` | `target` (str) | `equals`, `min`, `max`, `tolerance` (num); `frame` (`world`, `part`) | `equals`, `min`, `max` |
+| `clearance` | `between` (list of 2 str) | `equals`, `min`, `max`, `tolerance` (num); `method` (`aabb`, `exact`) | `equals`, `min`, `max` |
+| `feature_count` | — | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
+| `feature_dimension` | `property` (str) | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
+| `feature_alignment` | `features` (list of 2 selectors) | `tolerance`, `diameter_tolerance` (num) | — |
+| `interference` | — | `between` (list), `tolerance` (num) | — |
+| `center_of_mass` | — | `target` (str), `expected` (list), `region` (`min`, `max` lists), `tolerance` (num) | `expected`, `region` |
+| `stability` | `support` (list) | `target` (str), `min_margin` (num), `com_height` (num?), `min_tip_angle_deg` (num) | — |
+| `view_cone` | `apex` (point or reference), `axis` (list), `half_angle_deg` (num), `targets` (list) | `occluders` (list?) | — |
+| `bend` | — | `count`, `angle`, `inside_radius`, `tolerance` (num); `direction` (`up`, `down`); `object` (str) | — |
+| `manufacturability` | — | `rules` (list of rule entries), `thickness` (num?), `material` (any), `object`, `kind` (str), `exclude_detected` (bool), `frame` (`flat`, `folded`), `blank_length`, `blank_width` (num?) | — |
+| `parametric` | `params` (list of mappings) | `checks` (list of checks), `fail_on_range_violation` (bool) | — |
+
+A selector takes `id`, `kind`, and `source_object` (all str). A
+`manufacturability` rule entry takes `rule` (required), `min` (num?),
+`factor` (num), and `severity` (`fail`, `warn`); a `min_flange` entry also
+takes `blank_length` (num?). An entry whose `rule` is not a known rule is
+reported by name and its other keys are not judged. `frame: folded` names the
+default bounding-box frame. The keys of a parameter set are design
+parameters and are not judged.
 
 A `parametric` example:
 
@@ -339,6 +385,14 @@ checks:
         min: 36
         max: 44
 ```
+
+Each set overlays the parameters the run was executed with (ADR 0058): a
+parameter the set does not name keeps the run's value from
+`params.resolved.yaml`, and a set that names it overrides it (a shallow merge).
+The record's `base_params` holds that base, and each set's `params` is the set
+as written. A run directory without a usable `params.resolved.yaml` runs each
+set with its own parameters only and reports `base_params: null` with a
+`warning`.
 
 Each set re-runs the run's `source_snapshot.py` with the original design
 directory on `sys.path`, so a design may import sibling modules (for example
