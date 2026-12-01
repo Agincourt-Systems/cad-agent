@@ -13,9 +13,7 @@ import math
 import pytest
 
 
-pytest.importorskip("build123d")
-
-from cadx.sheetmetal import bend, bend_chain  # noqa: E402
+from cadx.sheetmetal import bend, bend_chain
 
 
 MIN_INSIDE_ARC_MM = 0.01  # ADR 0064 decision 2
@@ -31,8 +29,10 @@ def _good_bend(**overrides):
     return {"angle_deg": 90.0, "inside_radius": 3.0, "k_factor": 0.44, "direction": "up", **overrides}
 
 
+@pytest.mark.kernel
 def test_review_example_is_rejected_with_the_smallest_working_radius():
     """Inside radius 0.2, k 0.33, t 3 gives r_i = -0.31: the review's invalid solid."""
+    pytest.importorskip("build123d")
 
     with pytest.raises(ValueError) as info:
         bend(40, 25, angle_deg=90, inside_radius=0.2, k_factor=0.33, thickness=3, width=30)
@@ -60,8 +60,10 @@ def test_angle_outside_range_names_the_allowed_range(angle):
     assert "0 < angle_deg <= 180" in str(info.value)
 
 
+@pytest.mark.kernel
 @pytest.mark.parametrize("direction", ["up", "down"])
 def test_hem_at_180_degrees_builds_a_valid_solid(direction):
+    pytest.importorskip("build123d")
     part = bend(40, 25, angle_deg=180, inside_radius=3, k_factor=0.44, thickness=3, width=30, direction=direction)
     assert part.folded.is_valid
 
@@ -85,7 +87,9 @@ def test_non_numeric_bend_value_is_named(key, value):
     assert repr(key) in str(info.value)
 
 
+@pytest.mark.kernel
 def test_numpy_scalars_are_accepted_as_numbers():
+    pytest.importorskip("build123d")
     np = pytest.importorskip("numpy")
     spec = _good_bend(angle_deg=np.int64(90), inside_radius=np.float64(3.0), k_factor=np.float32(0.44))
     part = bend_chain([30.0, 40.0], [spec], thickness=3.0, width=30.0)
@@ -121,10 +125,12 @@ def _grid():
                         yield thickness, k_factor, angle, direction, exact * 0.999, False
 
 
+@pytest.mark.kernel
 @pytest.mark.parametrize("thickness,k_factor,angle,direction,radius,accept", list(_grid()))
 def test_grid_accepted_bends_are_valid_and_rejected_bends_raise(
     thickness, k_factor, angle, direction, radius, accept
 ):
+    pytest.importorskip("build123d")
     kwargs = dict(
         angle_deg=angle, inside_radius=radius, k_factor=k_factor,
         thickness=thickness, width=20.0, direction=direction,
@@ -139,19 +145,25 @@ def test_grid_accepted_bends_are_valid_and_rejected_bends_raise(
             bend(30.0, 20.0, **kwargs)
 
 
+@pytest.mark.kernel
 def test_chain_that_folds_through_itself_raises_instead_of_returning_invalid_solid():
+    pytest.importorskip("build123d")
     # Three 90 degree up bends: the third leg is shorter than the first, so the
     # last leg comes down at x ~= 15.7 and passes through the base leg.
     with pytest.raises(ValueError, match="not a valid solid"):
         bend_chain([40.0, 30.0, 20.0, 60.0], [_good_bend()] * 3, thickness=3.0, width=30.0)
 
 
+@pytest.mark.kernel
 def test_two_up_hems_that_collide_raise_instead_of_a_kernel_error():
+    pytest.importorskip("build123d")
     hem = _good_bend(angle_deg=180.0)
     with pytest.raises(ValueError, match="not a valid solid"):
         bend_chain([40.0, 30.0, 40.0], [hem, hem], thickness=3.0, width=30.0)
 
 
+@pytest.mark.kernel
 def test_zero_length_leg_raises_a_clear_error():
+    pytest.importorskip("build123d")
     with pytest.raises(ValueError, match="not a valid solid"):
         bend(0, 30, angle_deg=90, inside_radius=3, k_factor=0.44, thickness=3, width=30)

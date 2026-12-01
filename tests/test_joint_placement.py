@@ -188,6 +188,7 @@ def build(params):
     assert "placement" in message and "mate" in message
 
 
+@pytest.mark.kernel
 def test_location_mate_places_real_part(tmp_path):
     """Location-frame mates place real geometry, compose with the assembly
     export, and honor mate orientation."""
@@ -234,6 +235,7 @@ def build(params):
     assert sorted(e["format"] for e in flagged) == ["glb", "step", "stl"]
 
 
+@pytest.mark.kernel
 def test_native_joint_mate_matches_connect_to(tmp_path):
     """RigidJoint-spelled mates land exactly where connect_to would.
 

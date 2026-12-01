@@ -323,6 +323,7 @@ def test_cli_compare_without_spatial_json_is_a_json_error_without_traceback(tmp_
     assert result.stderr == ""
 
 
+@pytest.mark.kernel
 def test_cli_compare_two_real_runs_reports_added_part_and_moved_hole(tmp_path):
     pytest.importorskip("build123d")
     design = tmp_path / "design.py"

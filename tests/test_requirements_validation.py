@@ -22,8 +22,8 @@ def _box(label: str, low: list[float], high: list[float]) -> dict:
     return {
         "id": f"obj.{label}",
         "label": label,
-        "bbox": {"min": low, "max": high, "size": [h - l for l, h in zip(low, high)]},
-        "mass_properties": {"center_of_mass": [(l + h) / 2 for l, h in zip(low, high)]},
+        "bbox": {"min": low, "max": high, "size": [hi - lo for lo, hi in zip(low, high, strict=True)]},
+        "mass_properties": {"center_of_mass": [(lo + hi) / 2 for lo, hi in zip(low, high, strict=True)]},
     }
 
 

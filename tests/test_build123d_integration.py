@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 
+pytestmark = pytest.mark.kernel
 build123d = pytest.importorskip("build123d")
 
 

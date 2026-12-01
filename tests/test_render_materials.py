@@ -194,6 +194,7 @@ def run_and_render(tmp_path: Path) -> tuple[Path, dict]:
     return run_dir, manifest
 
 
+@pytest.mark.kernel
 def test_declared_appearances_color_the_render(tmp_path):
     """Explicit appearances produce their color populations and part records."""
 
@@ -210,6 +211,7 @@ def test_declared_appearances_color_the_render(tmp_path):
     assert parts == {("left", "#ff0000"), ("right", "steel")}
 
 
+@pytest.mark.kernel
 def test_shots_render_materials(tmp_path):
     """Materials apply to every shots camera, not just the legacy iso."""
 
@@ -230,6 +232,7 @@ def test_shots_render_materials(tmp_path):
     assert {part["appearance"] for part in shots["parts"]} == {"#ff0000", "steel"}
 
 
+@pytest.mark.kernel
 def test_unknown_appearance_warns_and_falls_back(tmp_path):
     """A typo'd appearance renders via the palette with a manifest warning."""
 
@@ -247,6 +250,7 @@ def test_unknown_appearance_warns_and_falls_back(tmp_path):
     assert color_population(run_dir / "views" / "shaded_iso.png", is_legacy_blue_family) > 200
 
 
+@pytest.mark.kernel
 def test_undeclared_assembly_gets_distinct_palette_colors(tmp_path):
     """A bare two-part run renders distinguishable parts with no declarations."""
 
@@ -260,6 +264,7 @@ def test_undeclared_assembly_gets_distinct_palette_colors(tmp_path):
     assert color_population(shaded, is_palette_orange_family) > 200
 
 
+@pytest.mark.kernel
 def test_part_meta_material_colors_the_render(tmp_path):
     """BOM metadata alone implies the preset — no appearance keyword needed."""
 

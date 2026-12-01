@@ -15,7 +15,6 @@ import json
 import os
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -143,9 +142,6 @@ def test_tolerance_must_be_mapping():
 # ---------------------------------------------------------------------------
 
 
-pytest.importorskip("build123d")
-
-
 _TOLERANCED_DESIGN = """
 from build123d import *
 from cadx import publish, publish_feature, publish_part_meta
@@ -192,8 +188,10 @@ def _run_toleranced(tmp_path: Path) -> Path:
     return tmp_path / payload["artifact_dir"]
 
 
+@pytest.mark.kernel
 def test_tolerance_roundtrips_into_spatial(tmp_path):
     """The tolerance dict reaches spatial.json on its feature record, verbatim."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_toleranced(tmp_path)
     spatial = json.loads((run_dir / "spatial.json").read_text(encoding="utf-8"))
@@ -209,8 +207,10 @@ def test_tolerance_roundtrips_into_spatial(tmp_path):
     assert "tolerance" not in features["feat.plain_hole"]
 
 
+@pytest.mark.kernel
 def test_bom_tolerances_summary(tmp_path):
     """`cadx bom` rolls toleranced features into a `tolerances` array in bom.json."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_toleranced(tmp_path)
     parse_stdout_json(run_cadx(tmp_path, "bom", str(run_dir)))

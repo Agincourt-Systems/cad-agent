@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 
-pytest.importorskip("build123d")
 ezdxf = pytest.importorskip("ezdxf")
 
 
@@ -102,8 +101,10 @@ def _write_design(tmp_path: Path) -> Path:
     return design
 
 
+@pytest.mark.kernel
 def test_lbracket_developed_length():
     """flange A + bend allowance + flange B equals the flat pattern length."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -129,8 +130,10 @@ def test_lbracket_developed_length():
     assert flat_bbox.size.Y == pytest.approx(WIDTH, abs=1e-3)
 
 
+@pytest.mark.kernel
 def test_bend_line_layer(tmp_path):
     """The flat DXF has exactly one bend-layer entity; folded bbox matches."""
+    pytest.importorskip("build123d")
 
     _write_design(tmp_path)
     payload = parse_stdout_json(run_cadx(tmp_path, "run", "design.py", "--params", "params.yaml"))
@@ -165,8 +168,10 @@ def test_bend_line_layer(tmp_path):
     assert size[2] == pytest.approx(EXPECTED_ENV_Z, abs=1e-3)
 
 
+@pytest.mark.kernel
 def test_bend_table_emitted(tmp_path):
     """bends.json lists angle/direction/radius per bend and is export-recorded."""
+    pytest.importorskip("build123d")
 
     _write_design(tmp_path)
     payload = parse_stdout_json(run_cadx(tmp_path, "run", "design.py", "--params", "params.yaml"))
@@ -194,8 +199,10 @@ def test_bend_table_emitted(tmp_path):
     assert bends_records[0]["units"] == "mm"
 
 
+@pytest.mark.kernel
 def test_non_right_angle_bend_down():
     """A non-90 down bend uses the BA formula and yields a valid folded solid."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -220,8 +227,10 @@ def test_non_right_angle_bend_down():
     assert part.bends[0]["angle"] == pytest.approx(angle)
 
 
+@pytest.mark.kernel
 def test_bend_check_pass_and_fail(tmp_path):
     """The bend evaluate check asserts count/angle/direction/radius from bends.json."""
+    pytest.importorskip("build123d")
 
     _write_design(tmp_path)
     payload = parse_stdout_json(run_cadx(tmp_path, "run", "design.py", "--params", "params.yaml"))
@@ -273,8 +282,10 @@ def test_bend_check_missing_table_fails(tmp_path):
     assert "bend table" in result["error"]
 
 
+@pytest.mark.kernel
 def test_down_bend_envelope_matches_up(tmp_path):
     """A 90 down bend has the same (mirror-symmetric) envelope size as an up bend."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -290,9 +301,11 @@ def test_down_bend_envelope_matches_up(tmp_path):
     assert size.Z == pytest.approx(EXPECTED_ENV_Z, abs=1e-3)
 
 
+@pytest.mark.kernel
 def test_two_sheet_metal_parts_share_one_bend_table(tmp_path):
     """Multiple bent parts aggregate into one bends.json, each row label-tagged,
     with a single bends export record (no clobbering)."""
+    pytest.importorskip("build123d")
 
     design = tmp_path / "design.py"
     design.write_text(
@@ -365,9 +378,11 @@ def _uchannel():
     return bend_chain(UCHAN_FLANGES, bends, thickness=UCHAN_THICKNESS, width=UCHAN_WIDTH)
 
 
+@pytest.mark.kernel
 def test_uchannel_single_blank():
     """Two 90 deg bends become one blank of the correct developed length with two
     bend lines and a single connected folded solid."""
+    pytest.importorskip("build123d")
 
     part = _uchannel()
 
@@ -402,9 +417,11 @@ def test_uchannel_single_blank():
     assert len(part.folded.solids()) == 1
 
 
+@pytest.mark.kernel
 def test_bend_delegates_to_chain():
     """bend() is unchanged in its flat-pattern contract; its folded solid is the
     ADR 0034 swept-ribbon envelope."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -430,9 +447,11 @@ def test_bend_delegates_to_chain():
 # --- ADR 0034: bend-region volume via a swept ribbon (D-005) ------------------
 
 
+@pytest.mark.kernel
 def test_folded_volume_matches_blank():
     """The folded solid conserves the blank volume (developed_length * t * width),
     within a tight tolerance. The old two-box model was ~4.9% low."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -449,8 +468,10 @@ def test_folded_volume_matches_blank():
     assert part.folded.volume > 7000.0
 
 
+@pytest.mark.kernel
 def test_chain_folded_volume_matches_blank():
     """A multi-bend chain also conserves its blank volume and stays one solid."""
+    pytest.importorskip("build123d")
 
     part = _uchannel()
     blank_volume = part.developed_length * UCHAN_THICKNESS * UCHAN_WIDTH
@@ -544,9 +565,11 @@ checks:
 """
 
 
+@pytest.mark.kernel
 def test_min_bend_radius_fires_on_real_bend_flow(tmp_path):
     """A sub-minimum inside radius must now FAIL manufacturability (it silently
     passed in the deficiency because no kind='bend' feature was ever published)."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_design_src(tmp_path, _sheet_dfm_design(inside_radius=0.5))
 
@@ -564,17 +587,21 @@ def test_min_bend_radius_fires_on_real_bend_flow(tmp_path):
     assert "feat.bracket_bend_0" in cited
 
 
+@pytest.mark.kernel
 def test_min_bend_radius_passes_adequate_radius(tmp_path):
     """The rule is bound, not always-failing: an adequate radius passes."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_design_src(tmp_path, _sheet_dfm_design(inside_radius=DFM_THICKNESS))
     check = _evaluate_dfm(tmp_path, run_dir, _MIN_BEND_RADIUS_RULE)
     assert check["status"] == "pass", check
 
 
+@pytest.mark.kernel
 def test_hole_to_bend_binds_on_real_bend_flow(tmp_path):
     """A hole published in the flat-pattern frame too close to the bend line fails
     hole_to_bend, naming the hole and the bend."""
+    pytest.importorskip("build123d")
 
     # BA/2 for a 90 deg bend, r=2.29, k=0.44, t=2.29 -> bend line at x = 40 + BA/2.
     import math as _math
@@ -612,8 +639,10 @@ checks:
     assert "feat.bracket_bend_0" in cited
 
 
+@pytest.mark.kernel
 def test_bend_chain_emits_two_bend_features(tmp_path):
     """A U-channel chain publishes one kind='bend' feature per bend."""
+    pytest.importorskip("build123d")
 
     design = """
 from cadx import publish_sheet_metal
@@ -655,9 +684,11 @@ def build(params):
 FLANGE1_START_X = FLANGE_A + EXPECTED_BA
 
 
+@pytest.mark.kernel
 def test_flat_pattern_hole_in_dxf(tmp_path):
     """Round holes placed per-flange appear as CIRCLEs on the DXF cut layer at
     their developed centres; the bend line stays on the bend layer."""
+    pytest.importorskip("build123d")
 
     # Hole on flange 0 (u=20 from x=0) and flange 1 (u=12 from its leading edge).
     design = tmp_path / "design.py"
@@ -704,9 +735,11 @@ def build(params):
     assert len(bend_entities) == 1
 
 
+@pytest.mark.kernel
 def test_hole_subtracted_from_folded_volume():
     """A hole removes real material from the folded solid: the volume is the blank
     volume minus the hole prisms, exactly, and it stays one connected solid."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -724,9 +757,11 @@ def test_hole_subtracted_from_folded_volume():
     assert len(part.folded.solids()) == 1
 
 
+@pytest.mark.kernel
 def test_hole_published_as_spatial_feature(tmp_path):
     """Each hole is published as a cylindrical_hole feature in the flat-pattern
     frame with the correct developed centre and owning object."""
+    pytest.importorskip("build123d")
 
     design = tmp_path / "design.py"
     design.write_text(
@@ -780,9 +815,11 @@ def build(params):
 """
 
 
+@pytest.mark.kernel
 def test_api_hole_binds_hole_to_bend(tmp_path):
     """A hole placed near (not across) a bend line via the holes API fails
     hole_to_bend, naming the hole and the bend — no hand-published feature."""
+    pytest.importorskip("build123d")
 
     # Flange-1 hole at u=2.0 (leading edge is the bend boundary): its edge clears
     # the bend region but sits well within the 2*t hole_to_bend limit.
@@ -806,8 +843,10 @@ checks:
     assert "feat.bracket_bend_0" in cited
 
 
+@pytest.mark.kernel
 def test_api_hole_binds_min_hole_diameter(tmp_path):
     """An undersized API-placed hole fails min_hole_diameter (bound, not inert)."""
+    pytest.importorskip("build123d")
 
     # Diameter 1.0 on 3 mm stock: below the 1*t limit.
     run_dir = _run_design_src(
@@ -829,8 +868,10 @@ checks:
     assert "feat.bracket_hole_0" in cited
 
 
+@pytest.mark.kernel
 def test_rect_cutout_in_dxf_and_volume(tmp_path):
     """A rectangular cutout removes a box of material and appears on the cut layer."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -873,9 +914,11 @@ def test_hole_off_blank_raises():
         )
 
 
+@pytest.mark.kernel
 def test_no_holes_leaves_flat_profile_bare():
     """A part with no holes is byte-identical to before: the flat profile has no
     inner wires and the folded volume is the full blank."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -896,8 +939,10 @@ def test_no_holes_leaves_flat_profile_bare():
 # the flat-pattern (symmetric) frame.
 
 
+@pytest.mark.kernel
 def test_folded_solid_width_frame_single():
     """Regression pin: a single-bend folded solid spans y in [-width, 0]."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -910,8 +955,10 @@ def test_folded_solid_width_frame_single():
     assert bb.max.Y == pytest.approx(0.0, abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_folded_solid_width_frame_chain():
     """Regression pin: a chain folded solid also spans y in [-width, 0]."""
+    pytest.importorskip("build123d")
 
     part = _uchannel()
     bb = part.folded.bounding_box()
@@ -919,9 +966,11 @@ def test_folded_solid_width_frame_chain():
     assert bb.max.Y == pytest.approx(0.0, abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_center_width_centres_folded_solid():
     """center_width=True translates the folded solid to the width-centred frame
     y in [-width/2, +width/2], preserving volume and the flat-pattern bend line."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 
@@ -944,8 +993,10 @@ def test_center_width_centres_folded_solid():
     assert centred.bends[0]["line"][0][0] == pytest.approx(FLANGE_A + EXPECTED_BA / 2.0, abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_center_width_defaults_false():
     """The default folded frame is y in [-width, 0], unchanged from before."""
+    pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
 

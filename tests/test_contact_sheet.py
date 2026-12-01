@@ -23,9 +23,6 @@ import pytest
 from PIL import Image
 
 
-pytest.importorskip("build123d")
-
-
 # Contact-sheet ISO panel interior, matching the renderer panel box
 # ("ISO SHADED", (24, 60, 320, 260)). We sample inside the frame.
 ISO_PANEL_BOX = (24, 60, 320, 260)
@@ -96,7 +93,9 @@ def _non_white_stats(image: Image.Image):
     return non_white_count / total, len(colors), (r, g, b)
 
 
+@pytest.mark.kernel
 def test_contact_sheet_uses_real_views(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = make_real_run(tmp_path)
     payload = parse_stdout_json(run_cadx(tmp_path, "render", str(run_dir)))
 
@@ -134,7 +133,9 @@ def test_contact_sheet_uses_real_views(tmp_path):
     )
 
 
+@pytest.mark.kernel
 def test_render_manifest_records_embedded_panel_source(tmp_path):
+    pytest.importorskip("build123d")
     run_dir = make_real_run(tmp_path)
     payload = parse_stdout_json(run_cadx(tmp_path, "render", str(run_dir)))
 

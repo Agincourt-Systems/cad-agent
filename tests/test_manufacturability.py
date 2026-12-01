@@ -873,6 +873,7 @@ def test_min_flange_interior_web(tmp_path):
     assert check2["status"] == "pass"
 
 
+@pytest.mark.kernel
 def test_min_flange_real_bend_flow(tmp_path):
     """min_flange fires on a real publish_sheet_metal part with a stubby flange.
 

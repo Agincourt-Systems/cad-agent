@@ -65,6 +65,7 @@ def build(params):
 """
 
 
+@pytest.mark.kernel
 def test_world_frame_dimension_fails_on_posed_platform(tmp_path):
     """The status-quo trap (regression pin): world bbox reads ~84.85 and fails."""
 
@@ -88,6 +89,7 @@ checks:
     assert result["observed"] == pytest.approx(84.8528, abs=1e-2)
 
 
+@pytest.mark.kernel
 def test_part_frame_dimension_passes_on_posed_platform(tmp_path):
     """``frame: part`` reads the part-frame 60 mm and passes."""
 
@@ -112,6 +114,7 @@ checks:
     assert result["observed"] == pytest.approx(60.0, abs=1e-4)
 
 
+@pytest.mark.kernel
 def test_part_and_world_frames_agree_at_identity(tmp_path):
     """An unplaced/identity part reads identically in both frames."""
 

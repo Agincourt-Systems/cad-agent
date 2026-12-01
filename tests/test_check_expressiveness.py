@@ -20,7 +20,7 @@ def _box(label: str, low: list[float], high: list[float]) -> dict:
     return {
         "id": f"obj.{label}",
         "label": label,
-        "bbox": {"min": low, "max": high, "size": [h - l for l, h in zip(low, high)]},
+        "bbox": {"min": low, "max": high, "size": [hi - lo for lo, hi in zip(low, high, strict=True)]},
     }
 
 
@@ -106,6 +106,7 @@ def test_interference_with_one_object_reports_no_pair(tmp_path):
     assert record["objects_without_step"] == ["left"]
 
 
+@pytest.mark.kernel
 def test_interference_with_every_step_reports_exact(tmp_path, monkeypatch):
     build123d = pytest.importorskip("build123d")
 

@@ -346,6 +346,7 @@ def write_broken_step_run(tmp_path: Path) -> Path:
     return run_dir
 
 
+@pytest.mark.kernel
 def test_inspect_survives_unreadable_step_export(tmp_path):
     """One corrupt STEP export degrades feature detection, not the inspection."""
 
@@ -362,6 +363,7 @@ def test_inspect_survives_unreadable_step_export(tmp_path):
     assert any(warning["type"] == "feature_detection_failed" for warning in warnings)
 
 
+@pytest.mark.kernel
 def test_render_survives_unreadable_step_export(tmp_path):
     """One corrupt STEP export skips projections but still renders the sheet."""
 

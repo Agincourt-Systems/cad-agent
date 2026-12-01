@@ -55,12 +55,11 @@ def test_inertia_consumers_doc_exists():
     assert "<inertial>" in text
 
 
-build123d = pytest.importorskip("build123d")
-
-
+@pytest.mark.kernel
 def test_recommended_use_points_at_link_frame_mass(tmp_path):
     """The mass-tensor semantics record carries a recommended_use pointer that
     names the doc and the URDF use."""
+    pytest.importorskip("build123d")
 
     payload = run_design(
         tmp_path,
@@ -84,8 +83,10 @@ def build(params):
     assert semantics["axes"] == "link (body) frame"
 
 
+@pytest.mark.kernel
 def test_no_recommended_use_without_density(tmp_path):
     """A density-free part emits no mass-tensor semantics at all."""
+    pytest.importorskip("build123d")
 
     payload = run_design(
         tmp_path,

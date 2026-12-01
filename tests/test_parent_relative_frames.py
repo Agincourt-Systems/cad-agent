@@ -78,6 +78,7 @@ def build(params):
 """
 
 
+@pytest.mark.kernel
 def test_elbow_parent_relative_origin_and_axis(tmp_path):
     """Parent-relative origin and axis are exported and hand-match."""
 
@@ -96,6 +97,7 @@ def test_elbow_parent_relative_origin_and_axis(tmp_path):
     assert mate["origin_in_parent"]["orientation"] == pytest.approx([0, 90, 0], abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_parent_relative_origin_reconstructs_world(tmp_path):
     """parent_placement * origin_in_parent reproduces the world origin."""
 
@@ -117,6 +119,7 @@ def test_parent_relative_origin_reconstructs_world(tmp_path):
     assert list(reconstructed.orientation) == pytest.approx(world_origin["orientation"], abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_axis_in_parent_is_rotation_only(tmp_path):
     """The parent's translation must not shift the axis direction.
 

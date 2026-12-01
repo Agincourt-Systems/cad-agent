@@ -48,8 +48,6 @@ def parse_evaluate_json(result: subprocess.CompletedProcess[str]) -> dict:
 # Real-geometry tests (need build123d).
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
-
 
 def _run_real_design(tmp_path: Path, body: str) -> Path:
     design = tmp_path / "design.py"
@@ -60,8 +58,10 @@ def _run_real_design(tmp_path: Path, body: str) -> Path:
     return tmp_path / payload["artifact_dir"]
 
 
+@pytest.mark.kernel
 def test_com_prism(tmp_path):
     """An off-origin prism reports its true shifted centroid."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_real_design(
         tmp_path,
@@ -83,8 +83,10 @@ def build(params):
     assert com == pytest.approx([40.0, 25.0, 10.0], abs=1e-3)
 
 
+@pytest.mark.kernel
 def test_inertia_present(tmp_path):
     """A solid reports a 3x3 inertia matrix with a positive diagonal."""
+    pytest.importorskip("build123d")
 
     run_dir = _run_real_design(
         tmp_path,

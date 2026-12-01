@@ -140,6 +140,7 @@ def _stdout_json(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)
 
 
+@pytest.mark.kernel
 def test_starter_holes_get_an_axis_and_feature_alignment_evaluates(tmp_path):
     pytest.importorskip("build123d")
 

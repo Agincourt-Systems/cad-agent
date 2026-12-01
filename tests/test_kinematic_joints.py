@@ -169,6 +169,7 @@ def build(params):
     assert "angle" in message and "rigid" in message
 
 
+@pytest.mark.kernel
 def test_revolute_mate_rotates_about_target_axis(tmp_path):
     """The probe geometry, driven from params: 0 deg spans +X, 90 deg spans +Y."""
 
@@ -205,6 +206,7 @@ def build(params):
     assert flap["mate"]["angle"] == 90
 
 
+@pytest.mark.kernel
 def test_cylindrical_mate_combines_travel_and_angle(tmp_path):
     """Travel and angle apply about the same target-frame axis."""
 
@@ -246,6 +248,7 @@ def build(params):
     assert quill_mate["axis"] == pytest.approx([0, 0, 1], abs=1e-6)
 
 
+@pytest.mark.kernel
 def test_motion_envelope_sweep_catches_interference(tmp_path):
     """A parametric sweep over the pose is the motion-envelope check.
 

@@ -103,10 +103,10 @@ def test_assembly_inertia_semantics_volume():
 # Real geometry (build123d).
 # --------------------------------------------------------------------------
 
-build123d = pytest.importorskip("build123d")
 
-
+@pytest.mark.kernel
 def test_part_inertia_semantics(tmp_path):
+    pytest.importorskip("build123d")
     design = tmp_path / "design.py"
     design.write_text(
         """
