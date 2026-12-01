@@ -50,8 +50,10 @@ DEFAULT_FACTORS = {
     "min_flange": 4.0,
 }
 
-_CYLINDRICAL = {"cylindrical_hole", "cylindrical_boss"}
-_EDGE_KINDS = _CYLINDRICAL | {"slot"}
+# Kinds the hole rules measure. A ``cylindrical_boss`` is material, not a cut,
+# so it is not among them; a blind hole is a ``cylindrical_hole`` (ADR 0066).
+_HOLE = "cylindrical_hole"
+_EDGE_KINDS = {_HOLE, "slot"}
 
 
 def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -77,10 +79,10 @@ def _axis_index(feature: dict[str, Any]) -> int:
 
 
 def _half_extent(feature: dict[str, Any]) -> float:
-    """Radius of a hole/boss or half-width of a slot (its narrow dimension)."""
+    """Radius of a hole or half-width of a slot (its narrow dimension)."""
 
     kind = feature.get("kind")
-    if kind in _CYLINDRICAL and feature.get("diameter") is not None:
+    if kind == _HOLE and feature.get("diameter") is not None:
         return float(feature["diameter"]) / 2.0
     if kind == "slot" and feature.get("width") is not None:
         return float(feature["width"]) / 2.0
@@ -97,7 +99,7 @@ def _half_extent_along(feature: dict[str, Any], axis: int) -> float:
     """
 
     kind = feature.get("kind")
-    if kind in _CYLINDRICAL and feature.get("diameter") is not None:
+    if kind == _HOLE and feature.get("diameter") is not None:
         return float(feature["diameter"]) / 2.0
     if kind == "slot":
         if axis == _axis_index(feature) and feature.get("length") is not None:
@@ -467,7 +469,7 @@ def _rule_hole_to_bend(rule, features, index, check):
     """
 
     bends = [feature for feature in features if feature.get("kind") == "bend" and feature.get("line")]
-    holes = [feature for feature in features if feature.get("kind") in _CYLINDRICAL]
+    holes = [feature for feature in features if feature.get("kind") == _HOLE]
     violations = []
     for hole in holes:
         center = hole.get("center")
@@ -488,7 +490,7 @@ def _rule_hole_to_bend(rule, features, index, check):
 
 _RULES = {
     "min_hole_diameter": lambda rule, features, index, check: _rule_min_size(
-        rule, features, index, check, "cylindrical_hole", "diameter"
+        rule, features, index, check, _HOLE, "diameter"
     ),
     "min_slot_width": lambda rule, features, index, check: _rule_min_size(
         rule, features, index, check, "slot", "width"
