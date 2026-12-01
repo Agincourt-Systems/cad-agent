@@ -46,10 +46,12 @@ with "has no usable 'axis'" although detection measured that axis.
    concave full cylinder is a `cylindrical_hole` whatever its depth.
 
 3. **`through` means open at both ends.** For each end of a concave cylinder,
-   eight probe points are placed 0.001 mm beyond the end along the axis, on a
-   circle of radius `r - 0.001 mm` around it. The end is open when no probe
-   lies inside any solid of the shape (`Solid.is_inside`). `through` is true
-   when both ends are open. A hole that is not through also reports `depth`,
+   four probe points are placed 0.001 mm beyond the end along the axis, on a
+   circle of radius `r - 0.001 mm` around it, 90 degrees apart. The end is
+   open when no probe lies inside any solid of the shape (an OCCT
+   `BRepClass3d_SolidClassifier`, one per solid, reused for every probe; a
+   probe outside the solid's bounding box skips it). `through` is true when
+   both ends are open. A hole that is not through also reports `depth`,
    its axial extent in mm. The probes sit just inside the wall rather than on
    the axis so that a shoulder closes the end:
    - Through hole in a flange of a larger part: `through: true`.
@@ -159,3 +161,53 @@ with "has no usable 'axis'" although detection measured that axis.
 - A publication whose stated value is replaced by a detected one.
 - An edit to `evaluate.py`, `cli.py`, `runner.py`, `registry.py`, or
   `sheetmetal.py`.
+
+## After Action Report
+
+Red: 28 new tests (`tests/test_cylinder_classification.py` 12,
+`tests/test_detected_fact_merge.py` 7, `tests/test_dfm_boss_vs_hole.py` 9) plus
+the updated blind-hole case in `tests/test_tilted_feature_detection.py` (3
+placements). Before the change 23 of these 31 failed: every classification
+test, the three tilted blind-hole cases, three of the four boss DFM cases, the
+detected blind hole near an edge, and the four merge tests that expect added
+facts (`KeyError: 'convex'`, `'axis'`, `'depth'`). The 8 that passed pin
+behavior that must not change: the four hole rules already measured a
+`cylindrical_hole`, `min_hole_diameter` already ignored bosses, and an
+unconfirmed publication, a confirmation with nothing to add, and the ADR 0051
+folded re-detection were already unchanged.
+
+Against the success criteria:
+
+- Classification: met. Blind hole `cylindrical_hole`, `through: false`,
+  `depth` 10; boss `convex: true`, `height` 5; both L-bracket flange holes
+  through; counterbore narrow bore through and wide bore blind with `depth` 4;
+  countersunk hole through; enclosed cavity not through; shaft
+  `cylindrical_boss` with `height` 30.
+- Tilted placements: met. Every case in
+  `tests/test_tilted_feature_detection.py` passes, and the new rigid-placement
+  test gives identical kind, `convex`, `through`, `depth`, and `height` for the
+  L bracket, counterbore, and blind-hole block under two placements.
+- DFM: met for all four hole rules, each tested with a blind hole and a boss.
+- Merge: met. The `cadx init` starter's holes reach `spatial.json` with `axis`
+  `[0, 0, ±1]` and `detected_fields`; `feature_alignment` on them returns
+  `axis_offset` 60, `axis_angle_deg` 0, and no `error`, with `evaluate.py`
+  unchanged.
+- No stated value overwritten, `detected` and `source_object` never copied:
+  met (`test_explicit_values_always_win`,
+  `test_confirmed_publication_gains_missing_detected_facts`).
+- Listed files: 151 passed across the 17 files in the brief, plus 29 passed in
+  `test_assembly_placement.py`, `test_graceful_evaluation.py`, and
+  `test_parametric.py`. The full suite was not run (coordinator gate).
+
+Failure criteria: none triggered. Plate through-hole ids and centers are
+unchanged (`test_axis_aligned_detection_is_unchanged`); slots and datums are
+unchanged; no file outside the ADR's scope was edited.
+
+Cost: the end probes made detection slower. The first implementation used
+`Solid.is_inside`, which builds a classifier per call: a 100-hole plate took
+17 s against 0.03 s before. Reusing one classifier per solid, skipping it for
+probes outside the solid's bounding box, and using four probes instead of
+eight brought the same plate to 0.05 s, 100 blind holes to 0.13 s, and 100
+holes through a flange of a larger part to 0.3 s. Tilted parts are slower
+(0.6 to 2.6 s for 100 holes) because the probes fall inside the world
+bounding box of a tilted part and reach the classifier.

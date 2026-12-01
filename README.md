@@ -110,6 +110,25 @@ Labels must be unique within a run: a second `publish` or
 `diagnostics.json` lists every export the run actually wrote; treat it as the
 authoritative artifact index.
 
+### Detected features in `spatial.json`
+
+`spatial.json` merges published features with features detected from each
+part's STEP export (`detected: true`): planar datums, slots, and full
+cylinders. A full cylinder carries `convex` (ADR 0066):
+
+- `cylindrical_boss` (`convex: true`): material inside the surface, with
+  `height` (axial length, mm) and `through: false`.
+- `cylindrical_hole` (`convex: false`): material around it, at any depth.
+  `through: true` means the hole is open at both ends, so a hole through one
+  flange of a larger part is through. A hole that is not through (blind, or
+  the wide bore of a counterbore, which ends on its shoulder) has `depth` (mm).
+
+Detected ids are `feat.auto_<label>_<kind>_<n>`, numbered per kind. When a
+detection confirms a publication, the publication keeps its id and every value
+it states, gains `confirmed_by_detection: true`, and gains the detected facts
+it lacks (for example `axis`, `through`, `convex`, `depth`); `detected_fields`
+lists those added keys. `source_object` and `detected` are never copied.
+
 The harness is designed so text-only agents can reason from JSON and
 multimodal agents can inspect the rendered contact sheet and shaded CAD image.
 
@@ -143,6 +162,9 @@ check `type`s:
 - `manufacturability` — laser/sheet DFM rules (min hole diameter, slot width,
   web, hole-to-edge, bend radius, hole-to-bend, min flange) parameterized by
   thickness. Each rule's limit is an absolute `min` (mm) or `factor * thickness`.
+  The hole rules (`min_hole_diameter`, `hole_to_edge`, `min_web`,
+  `hole_to_bend`) measure `cylindrical_hole` features, blind holes included;
+  a `cylindrical_boss` is not a hole and is not measured.
   - `min_bend_radius` defaults to a **conservative** `1.0 * thickness` floor. A
     fab house often forms tighter than that generic floor (e.g. SendCutSend
     verifies a 0.81 mm inside radius on 2.29 mm 5052, ~0.35 t). A design working
@@ -164,7 +186,7 @@ check `type`s:
   - Holes authored via the `holes=` API compose cleanly with the sheet DFM
     rules. The authored hole is bored out of the folded solid, so STEP
     auto-detection would otherwise re-observe it as a phantom folded-frame
-    `cylindrical_boss` and false-positive `hole_to_bend` / `hole_to_edge`; the
+    `cylindrical_hole` and false-positive `hole_to_bend` / `hole_to_edge`; the
     inspector now suppresses that duplicate re-detection (marking the authored
     hole `confirmed_by_detection`), so `hole_to_bend` runs coherently on a
     hole-bearing bent part with no extra scoping. A check may also set

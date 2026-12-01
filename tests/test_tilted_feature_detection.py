@@ -100,14 +100,16 @@ def test_tilted_hole_centers_and_axes_follow_the_placement(placement):
 def test_tilted_blind_hole_and_boss_are_not_reported_as_through(placement):
     block = _block_with_blind_hole_and_boss()
     reference = _summary(_detected_topology_features(block, "block"))
-    # Neither cylinder spans the part along its axis, so neither is a through hole.
-    assert reference == [("cylindrical_boss", 8.0, False), ("cylindrical_boss", 10.0, False)]
+    # The blind hole is closed at its bottom, so it is a hole but not through
+    # (ADR 0066); the boss is convex.
+    assert reference == [("cylindrical_boss", 10.0, False), ("cylindrical_hole", 8.0, False)]
 
     tilted = _detected_topology_features(block.located(placement), "block")
 
     assert _summary(tilted) == reference
-    heights = sorted(round(feature["height"], 4) for feature in _non_planar(tilted))
-    assert heights == [5.0, 10.0]
+    by_kind = {feature["kind"]: feature for feature in _non_planar(tilted)}
+    assert by_kind["cylindrical_hole"]["depth"] == pytest.approx(10.0, abs=1e-4)
+    assert by_kind["cylindrical_boss"]["height"] == pytest.approx(5.0, abs=1e-4)
 
 
 def test_tilted_obround_slot_is_still_a_slot_not_two_holes():

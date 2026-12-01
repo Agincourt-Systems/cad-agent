@@ -8,9 +8,9 @@ agent needs immediately.
 
 from __future__ import annotations
 
-from math import sqrt
+from math import cos, pi, sin, sqrt
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cadx.files import read_json, write_json
 
@@ -37,6 +37,20 @@ _AXIAL_KINDS = {"cylindrical_hole", "cylindrical_boss"}
 # the same 0.05 mm band as _DEDUP_TOLERANCE so the two matchers agree on "same
 # size" and neither ever merges two physically distinct features.
 _SHEET_HOLE_RADIUS_TOLERANCE = 0.05
+
+# Probes that decide whether a hole end is open (ADR 0066) sit this far (mm)
+# beyond the end and inside the wall: far above STEP round-trip noise and the
+# 1e-6 mm on-face classifier tolerance, far below any real wall or shoulder.
+# Four probes around the ring find a shoulder that is not rotationally
+# uniform; each open end costs one classifier call per probe.
+_END_PROBE_OFFSET = 1e-3
+_END_PROBE_COUNT = 4
+
+# Keys of a confirming detection that never move onto the explicit record
+# (ADR 0066): identity, the ``detected`` provenance tag that
+# ``exclude_detected`` filters on, and the owner, which is ambiguous when an
+# unsourced publication matches coaxial holes on several stacked parts.
+_MERGE_EXCLUDED_KEYS = {"id", "kind", "detected", "source_object"}
 
 # Roles that are reference/keep-out geometry rather than physical parts, so they
 # do not contribute to the assembly's aggregate mass. Every other role
@@ -140,6 +154,107 @@ def _is_full_cylindrical_face(face_bbox: dict[str, list[float]], radius: float, 
     diameter = radius * 2
     perpendicular_axes = [axis for axis in range(3) if axis != axis_index]
     return all(_is_close(face_bbox["size"][axis], diameter, 1e-4) for axis in perpendicular_axes)
+
+
+def _unit(vector: list[float]) -> list[float]:
+    norm = sqrt(sum(component * component for component in vector))
+    return [component / norm for component in vector]
+
+
+def _dot(left: list[float], right: list[float]) -> float:
+    return sum(a * b for a, b in zip(left, right))
+
+
+def _perpendicular_basis(unit: list[float]) -> tuple[list[float], list[float]]:
+    """Two unit vectors perpendicular to ``unit`` and to each other."""
+
+    helper = [0.0, 1.0, 0.0] if abs(unit[0]) > 0.9 else [1.0, 0.0, 0.0]
+    first = _unit(
+        [
+            unit[1] * helper[2] - unit[2] * helper[1],
+            unit[2] * helper[0] - unit[0] * helper[2],
+            unit[0] * helper[1] - unit[1] * helper[0],
+        ]
+    )
+    second = [
+        unit[1] * first[2] - unit[2] * first[1],
+        unit[2] * first[0] - unit[0] * first[2],
+        unit[0] * first[1] - unit[1] * first[0],
+    ]
+    return first, second
+
+
+def _is_convex(face: Any, axis: list[float]) -> bool:
+    """True when the material is inside a cylindrical face (a boss), False
+    when it surrounds the face (a hole). ADR 0066.
+
+    ``Face.normal_at`` honours the face orientation, so it is the solid's
+    outward normal: it points away from the axis on a boss and toward the
+    axis in a hole.
+    """
+
+    point = _vector_from(face.position_at(0.5, 0.5))
+    normal = _vector_from(face.normal_at(0.5, 0.5))
+    origin = _vector_from(face.axis_of_rotation.position)
+    unit = _unit(axis)
+    offset = [p - o for p, o in zip(point, origin)]
+    along = _dot(offset, unit)
+    radial = [component - along * u for component, u in zip(offset, unit)]
+    return _dot(normal, radial) > 0
+
+
+def _material_test(shape: Any) -> Callable[[list[float]], bool]:
+    """Return a test of whether a point (mm) lies inside any solid of ``shape``.
+
+    Uses one OCCT classifier per solid, reused for every point:
+    ``Solid.is_inside`` builds a new classifier per call and is about ten
+    times slower, which made a 100-hole plate take 17 s to inspect. A point
+    outside a solid's bounding box skips that solid's classifier; through
+    holes in a plate never reach it. A point on a face counts as inside, as
+    in ``Solid.is_inside``.
+    """
+
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN
+
+    solids = [(_bbox_dict(solid.bounding_box()), BRepClass3d_SolidClassifier(solid.wrapped)) for solid in shape.solids()]
+
+    def inside(point: list[float]) -> bool:
+        for bbox, classifier in solids:
+            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"])):
+                continue
+            classifier.Perform(gp_Pnt(*point), 1e-6)
+            if classifier.State() == TopAbs_IN or classifier.IsOnAFace():
+                return True
+        return False
+
+    return inside
+
+
+def _end_is_open(
+    inside: Callable[[list[float]], bool], center: list[float], axis: list[float], offset: float, radius: float
+) -> bool:
+    """True when there is no material just beyond one end of a cylinder.
+
+    ``inside`` is a :func:`_material_test`. ``center`` is the cylinder's
+    mid-depth point on its axis (mm) and ``offset`` the signed axial distance
+    from it to the end being tested. The probes sit just beyond the end on a
+    ring just inside the wall, so an annular shoulder such as a counterbore
+    floor closes the end, while a narrower bore continuing along the axis does
+    not (ADR 0066).
+    """
+
+    unit = _unit(axis)
+    distance = offset + (_END_PROBE_OFFSET if offset >= 0 else -_END_PROBE_OFFSET)
+    base = [c + distance * u for c, u in zip(center, unit)]
+    first, second = _perpendicular_basis(unit)
+    ring = radius - min(_END_PROBE_OFFSET, radius / 2)
+    for step in range(_END_PROBE_COUNT):
+        angle = 2 * pi * step / _END_PROBE_COUNT
+        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second)]):
+            return False
+    return True
 
 
 def _plane_feature(face: Any, label: str, index: int) -> dict[str, Any]:
@@ -293,14 +408,12 @@ def _detected_topology_features(
     bend regions do not masquerade as phantom slots (D-023, ADR 0044).
     """
 
-    object_bbox = _bbox_dict(shape.bounding_box())
     detected: list[dict[str, Any]] = []
     partial_cylinders: list[dict[str, Any]] = []
     plane_index = 1
-    # Object extents measured in a frame aligned with a tilted cylinder axis,
-    # keyed by that axis; relocating the whole shape is the expensive step and
-    # every hole of a bolt pattern shares one axis.
-    tilted_object_bboxes: dict[tuple[float, ...], dict[str, list[float]]] = {}
+    # Built once, and only when a concave cylinder needs its ends probed
+    # (ADR 0066).
+    inside: Callable[[list[float]], bool] | None = None
 
     for face in shape.faces():
         geom_type = str(getattr(face, "geom_type", ""))
@@ -314,18 +427,17 @@ def _detected_topology_features(
         axis = _vector_from(face.axis_of_rotation.direction)
         axis_index = _dominant_axis(axis)
         radius = float(face.radius)
-        # A full cylinder spans one diameter across its axis, and a through
-        # feature spans the whole part along it. Both are bounding-box tests,
-        # so both need a box aligned with the cylinder axis. Detection runs on
-        # the PLACED part, and a placement can tilt the axis off X/Y/Z; the
-        # world box then measures neither, and two tilted holes were reported
-        # as one phantom slot. A tilted cylinder is therefore measured in a
-        # frame whose Z is its own axis. The principal-axis branch keeps the
-        # world box so existing records stay identical.
+        # A full cylinder spans one diameter across its axis: a bounding-box
+        # test that needs a box aligned with the cylinder axis, as do the axial
+        # extent and the axis point. Detection runs on the PLACED part, and a
+        # placement can tilt the axis off X/Y/Z; the world box then measures
+        # none of these, and two tilted holes were reported as one phantom
+        # slot. A tilted cylinder is therefore measured in a frame whose Z is
+        # its own axis. The principal-axis branch keeps the world box so
+        # existing records stay identical.
         if _is_principal_axis(axis):
             face_bbox = _bbox_dict(face.bounding_box())
             extent = face_bbox["size"][axis_index]
-            object_extent = object_bbox["size"][axis_index]
             full_cylinder = _is_full_cylindrical_face(face_bbox, radius, axis_index)
             full_center = _center_from_bbox(face_bbox)
         else:
@@ -333,28 +445,35 @@ def _detected_topology_features(
 
             frame = Plane(origin=(0, 0, 0), z_dir=tuple(axis))
             face_bbox = _bbox_dict(frame.to_local_coords(face).bounding_box())
-            key = tuple(round(component, 9) for component in axis)
-            if key not in tilted_object_bboxes:
-                tilted_object_bboxes[key] = _bbox_dict(frame.to_local_coords(shape).bounding_box())
             extent = face_bbox["size"][2]
-            object_extent = tilted_object_bboxes[key]["size"][2]
             full_cylinder = _is_full_cylindrical_face(face_bbox, radius, 2)
             full_center = _vector_from(frame.from_local_coords(Vector(*_center_from_bbox(face_bbox))))
-        through = extent >= object_extent - 1e-5
         center = full_center if full_cylinder else _vector_from(face.center())
         if full_cylinder:
-            kind = "cylindrical_hole" if through else "cylindrical_boss"
+            # ADR 0066: the side the material is on decides hole or boss, and
+            # a hole is through when both of its ends are open.
+            convex = _is_convex(face, axis)
+            through = False
+            if not convex:
+                if inside is None:
+                    inside = _material_test(shape)
+                through = all(
+                    _end_is_open(inside, center, axis, sense * extent / 2, radius) for sense in (1.0, -1.0)
+                )
             feature = {
-                "kind": kind,
+                "kind": "cylindrical_boss" if convex else "cylindrical_hole",
                 "source_object": f"obj.{label}",
                 "center": center,
                 "axis": axis,
                 "diameter": radius * 2,
+                "convex": convex,
                 "through": through,
                 "detected": True,
             }
-            if kind == "cylindrical_boss":
+            if convex:
                 feature["height"] = extent
+            elif not through:
+                feature["depth"] = extent
             detected.append(feature)
         else:
             partial_cylinders.append(
@@ -559,12 +678,10 @@ def _is_sheet_hole_redetection(
 
     D-029: an authored hole (ADR 0040 ``holes=`` API) is published in the
     flat-pattern frame but is also bored out of the folded solid, so STEP
-    auto-detection re-observes it in the FOLDED frame — usually as a
-    ``cylindrical_boss`` (its through-axis is the thin sheet thickness, far
-    shorter than the part's longest extent, so the "through" test fails). That
-    re-detection cannot deduplicate against the flat publication (different frame,
-    often a different kind), and it false-positives ``hole_to_bend`` /
-    ``hole_to_edge``.
+    auto-detection re-observes it in the FOLDED frame (as a ``cylindrical_hole``
+    since ADR 0066; a ``cylindrical_boss`` before). That re-detection cannot
+    deduplicate against the flat publication (different frame), and it
+    false-positives ``hole_to_bend`` / ``hole_to_edge``.
 
     The discriminator is deliberately a radius match on the owning sheet part, not
     a cross-frame axis-line match: the flat and folded axes of an angled-flange
@@ -636,6 +753,12 @@ def _merge_features(
     distinguish corroborated publications from unverified intent. Unmatched
     features from either channel pass through unchanged.
 
+    ADR 0066: the confirmed publication also gains each detected key it does
+    not state (``axis``, ``through``, ``convex``, ``depth``, ...), except
+    ``_MERGE_EXCLUDED_KEYS``, and lists the added keys, sorted, in
+    ``detected_fields``. Matching always compares the publication as stated,
+    so an added fact never changes which later detections match.
+
     ADR 0051 (D-029): a detected cylindrical feature that re-observes an authored
     sheet-metal hole (see :func:`_is_sheet_hole_redetection`) is dropped even when
     it does not match the flat publication point-to-point, because it lives in the
@@ -648,9 +771,19 @@ def _merge_features(
     merged = [dict(feature) for feature in explicit_features]
     authored_radii = _authored_sheet_hole_radii(explicit_features)
     for detected in detected_features:
-        match = next((feature for feature in merged if _is_duplicate(feature, detected)), None)
-        if match is not None:
+        index = next(
+            (position for position, stated in enumerate(explicit_features) if _is_duplicate(stated, detected)),
+            None,
+        )
+        if index is not None:
+            match = merged[index]
             match["confirmed_by_detection"] = True
+            added = [
+                key for key in detected if key not in match and key not in _MERGE_EXCLUDED_KEYS
+            ]
+            if added:
+                match.update({key: detected[key] for key in added})
+                match["detected_fields"] = sorted({*match.get("detected_fields", []), *added})
             continue
         if _is_sheet_hole_redetection(detected, authored_radii):
             # Drop the folded-frame duplicate; corroborate the authored hole.
