@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from cadx.files import load_yaml, write_json
+from cadx.placement import (
+    resolve_mates,
+)
 from cadx.runner import (
     _apply_link_frame_inertia_mass,
     _apply_material_density,
@@ -25,7 +28,6 @@ from cadx.runner import (
     _export_flats,
     _export_sheet_metal,
     _normalize_published,
-    _resolve_mates,
     _runtime_metadata,
 )
 
@@ -71,7 +73,7 @@ def execute_worker(source_path: Path, run_dir: Path) -> int:
         raw_registry = _execute_design(source_path, params)
         # ADR 0024: resolve declarative mates into placements before any
         # normalization or export observes the geometry.
-        mate_warnings = _resolve_mates(raw_registry["published"])
+        mate_warnings = resolve_mates(raw_registry["published"])
         published = [_normalize_published(entry) for entry in raw_registry["published"]]
         # ADR 0035: resolve declared materials to densities and per-part masses
         # before diagnostics is written, so the implied densities reach the

@@ -20,14 +20,8 @@ from typing import Any
 from cadx.density import resolve_density
 from cadx.files import load_params, next_run_dir, read_json, write_json, write_yaml
 from cadx.registry import clear_registry, publish, snapshot_registry
-
-
-def _vector_from(value: Any) -> list[float]:
-    """Convert build123d vector-like values into plain JSON numbers."""
-
-    if isinstance(value, (list, tuple)):
-        return [float(value[0]), float(value[1]), float(value[2])]
-    return [float(value.X), float(value.Y), float(value.Z)]
+from cadx.placement import placed_object, placement_position, placement_record, placement_rotation
+from cadx.shared import vector_from
 
 
 def _normalize_bbox(raw: Any) -> dict[str, list[float]]:
@@ -42,11 +36,12 @@ def _normalize_bbox(raw: Any) -> dict[str, list[float]]:
             min_value = min_value()
         if callable(max_value):
             max_value = max_value()
-        bbox = {"min": _vector_from(min_value), "max": _vector_from(max_value)}
+        bbox = {"min": vector_from(min_value), "max": vector_from(max_value)}
 
     if "size" not in bbox and "min" in bbox and "max" in bbox:
         bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"])]
     return bbox
+
 
 
 def _shape_method(obj: Any, name: str) -> Any:
@@ -56,6 +51,7 @@ def _shape_method(obj: Any, name: str) -> Any:
     if method is None:
         return None
     return method() if callable(method) else method
+
 
 
 def _count_selector(obj: Any, name: str) -> int | None:
@@ -69,43 +65,6 @@ def _count_selector(obj: Any, name: str) -> int | None:
     except TypeError:
         return None
 
-
-def _placement_rotation(placement: Any) -> list[list[float]] | None:
-    """Return the 3x3 body→world rotation matrix ``R`` of a placement, or ``None``.
-
-    The columns of ``R`` are the part's local unit basis vectors expressed in
-    world coordinates. It is derived from the placement's orientation with
-    build123d itself — a rotation-only ``Location((0,0,0), orientation)`` maps
-    each local basis vector to its world image — so the Euler-XYZ-degrees
-    convention (ADR 0014) can never drift from an independent hand-rolled matrix.
-
-    Returns ``None`` when there is no usable rotation (a missing placement, a
-    synthetic translation-only placement, or a build123d import failure); the
-    caller then treats the rotation as identity. Used by ADR 0047 to rotate the
-    world-axes inertia tensor back into the part's link (body) frame.
-    """
-
-    if placement is None:
-        return None
-    orientation = getattr(placement, "orientation", None)
-    if orientation is None:
-        # Synthetic dict/sequence placements are translation-only by design, so
-        # there is no rotation to recover.
-        return None
-    try:
-        from build123d import Location
-
-        rotation = Location((0.0, 0.0, 0.0), orientation)
-        # Column j is the world image of local unit axis j (origin is the zero
-        # translation of ``rotation``, so no subtraction is needed).
-        columns = []
-        for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
-            image = (rotation * Location(axis)).position
-            columns.append([float(image.X), float(image.Y), float(image.Z)])
-        # R[i][j] = column j's i-th component.
-        return [[columns[j][i] for j in range(3)] for i in range(3)]
-    except Exception:
-        return None
 
 
 def _rotate_inertia_to_body(tensor: list[list[float]], rotation: list[list[float]] | None) -> list[list[float]]:
@@ -128,21 +87,6 @@ def _rotate_inertia_to_body(tensor: list[list[float]], rotation: list[list[float
 
     return _matmul(_matmul(transposed, tensor), rotation)
 
-
-def _apply_inverse_rotation(rotation: list[list[float]] | None, vector: list[float]) -> list[float]:
-    """Rotate a world-frame direction into the local frame: ``Rᵀ · v``.
-
-    ``rotation`` is a body→world matrix (columns are the local axes in world);
-    its transpose maps world→body, so ``Rᵀ · v`` expresses the world direction
-    ``v`` in the local frame. Translation is intentionally never applied — a
-    direction/axis has no position (ADR 0048's rotation-only rule). ``None``
-    (identity or translation-only placement) returns the vector unchanged.
-    """
-
-    if rotation is None:
-        return [float(component) for component in vector]
-    transposed = [[rotation[j][i] for j in range(3)] for i in range(3)]  # Rᵀ
-    return [sum(transposed[i][k] * vector[k] for k in range(3)) for i in range(3)]
 
 
 def _mass_properties(obj: Any, placement: Any = None) -> dict[str, Any]:
@@ -167,7 +111,7 @@ def _mass_properties(obj: Any, placement: Any = None) -> dict[str, Any]:
     try:
         from build123d import CenterOf
 
-        properties["center_of_mass"] = _vector_from(obj.center(CenterOf.MASS))
+        properties["center_of_mass"] = vector_from(obj.center(CenterOf.MASS))
     except Exception:
         pass
     try:
@@ -194,7 +138,7 @@ def _mass_properties(obj: Any, placement: Any = None) -> dict[str, Any]:
         # so a consumer gets the tensor and its declared frame together or not at
         # all. The mass-scaled variant is added later by
         # ``_apply_link_frame_inertia_mass`` once a density resolves.
-        properties["inertia_link_frame"] = _rotate_inertia_to_body(tensor, _placement_rotation(placement))
+        properties["inertia_link_frame"] = _rotate_inertia_to_body(tensor, placement_rotation(placement))
         properties["inertia_link_frame_semantics"] = {
             "units": "mm^5",
             "density": "unit (geometric)",
@@ -206,447 +150,6 @@ def _mass_properties(obj: Any, placement: Any = None) -> dict[str, Any]:
     return properties
 
 
-def _placed_object(entry: dict[str, Any]) -> Any:
-    """Return the published shape moved into its assembly placement, if any.
-
-    Centralizing the placement transform here keeps bounding box, mass
-    properties, exports, and STEP-backed feature detection all observing the
-    *same* placed geometry, so cross-part checks (hole alignment, interference)
-    reason in one assembly frame. Synthetic dict publications and unplaced
-    objects are returned unchanged. ADR 0015 reuses this helper so center of mass
-    is reported in the same frame as the bounding box.
-    """
-
-    obj = entry["object"]
-    placement = entry.get("placement")
-    if placement is None or isinstance(obj, dict):
-        return obj
-    located = getattr(obj, "located", None)
-    if not callable(located):
-        return obj
-    try:
-        return located(placement)
-    except Exception:
-        return obj
-
-
-def _placement_position(placement: Any) -> list[float] | None:
-    """Extract a ``[x, y, z]`` translation from a Location or plain mapping.
-
-    Accepts a build123d ``Location`` (``placement.position``), a
-    ``{"position": [...]}`` mapping, or a bare 3-sequence so that kernel-free
-    synthetic publications can be placed in tests without build123d.
-    """
-
-    if placement is None:
-        return None
-    position = getattr(placement, "position", None)
-    if position is not None:
-        return _vector_from(position)
-    if isinstance(placement, dict) and "position" in placement:
-        return [float(component) for component in placement["position"]]
-    if isinstance(placement, (list, tuple)) and len(placement) == 3:
-        return [float(component) for component in placement]
-    return None
-
-
-def _placement_record(placement: Any) -> dict[str, list[float]] | None:
-    """Build the JSON ``{"position", "orientation"}`` record for a placement."""
-
-    position = _placement_position(placement)
-    if position is None:
-        return None
-    orientation = getattr(placement, "orientation", None)
-    if orientation is not None:
-        orientation = _vector_from(orientation)
-    elif isinstance(placement, dict):
-        orientation = [float(component) for component in placement.get("orientation", [0.0, 0.0, 0.0])]
-    else:
-        orientation = [0.0, 0.0, 0.0]
-    return {"position": position, "orientation": orientation}
-
-
-def _location_from(value: Any) -> Any:
-    """Coerce a mate frame (Location, 3-sequence, or position mapping) to a Location.
-
-    Orientation is honored only on real ``Location`` values; sequence and
-    mapping forms are translation-only by design.
-    """
-
-    from build123d import Location
-
-    if isinstance(value, Location):
-        return value
-    position = _placement_position(value)
-    if position is None:
-        raise ValueError(f"cannot interpret {value!r} as a mate frame")
-    return Location(tuple(position))
-
-
-def _mate_frames(entry: dict[str, Any], parent: dict[str, Any]) -> tuple[Any, Any]:
-    """Return the raw (anchor, target) frames a mate spec designates.
-
-    The joint spelling reads ``RigidJoint.relative_location`` off both shapes;
-    a missing joint name raises so the caller degrades it to a ``mate_failed``
-    warning naming the part and joint.
-    """
-
-    spec = entry["mate"]
-    if spec.get("joint") is not None:
-        joints = getattr(entry["object"], "joints", None) or {}
-        parent_joints = getattr(parent["object"], "joints", None) or {}
-        joint_name = spec["joint"]
-        target_name = spec.get("target_joint") or joint_name
-        if joint_name not in joints:
-            raise ValueError(f"no joint {joint_name!r} on {entry['label']!r}")
-        if target_name not in parent_joints:
-            raise ValueError(f"no joint {target_name!r} on {parent['label']!r}")
-        return joints[joint_name].relative_location, parent_joints[target_name].relative_location
-    return spec["anchor"], spec["target"]
-
-
-def _mate_pose(spec: dict[str, Any]) -> tuple[str, float, float]:
-    """Return ``(kind, angle, travel)`` for a mate spec, defaulting to rigid."""
-
-    kind = spec.get("kind", "rigid")
-    angle = float(spec.get("angle", 0.0) or 0.0)
-    travel = float(spec.get("travel", 0.0) or 0.0)
-    return kind, angle, travel
-
-
-def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
-    """Compute the placement a mate resolves to: ``parent * target * J * anchor⁻¹``.
-
-    ``J`` is the ADR 0025 pose about the target frame's local Z —
-    ``Location((0, 0, travel), (0, 0, angle))`` — and the identity for rigid
-    mates, reducing exactly to ADR 0024. Synthetic dict publications use plain
-    position arithmetic so the mate machinery stays testable without a CAD
-    kernel: their frames carry no orientation, so prismatic travel is a Z
-    offset while revolute/cylindrical (a rotation of a bare bbox has no
-    defined meaning) raise into the ``mate_failed`` degradation path. Real
-    shapes compose build123d Locations, which the ADR 0024/0025 kernel probes
-    verified against ``RigidJoint.connect_to`` and hand-checked hinge poses.
-    """
-
-    anchor, target = _mate_frames(entry, parent)
-    kind, angle, travel = _mate_pose(entry["mate"])
-    if isinstance(entry["object"], dict):
-        if kind in ("revolute", "cylindrical"):
-            raise ValueError(
-                f"{kind!r} mate requires real geometry; synthetic publications "
-                "support rigid and prismatic mates only"
-            )
-        anchor_position = _placement_position(anchor)
-        target_position = _placement_position(target)
-        if anchor_position is None or target_position is None:
-            raise ValueError("synthetic mates need 3-sequence anchor/target frames")
-        parent_position = _placement_position(parent.get("placement")) or [0.0, 0.0, 0.0]
-        pose_offset = [0.0, 0.0, travel]
-        return [
-            parent_value + target_value - anchor_value + pose_value
-            for parent_value, target_value, anchor_value, pose_value in zip(
-                parent_position, target_position, anchor_position, pose_offset
-            )
-        ]
-    placement = _location_from(target)
-    if kind != "rigid":
-        from build123d import Location
-
-        placement = placement * Location((0.0, 0.0, travel), (0.0, 0.0, angle))
-    placement = placement * _location_from(anchor).inverse()
-    parent_placement = parent.get("placement")
-    if parent_placement is None:
-        return placement
-    return _location_from(parent_placement) * placement
-
-
-def _world_axis(world_target: Any) -> list[float]:
-    """Return the unit joint axis in world coordinates for a real target frame.
-
-    ADR 0025 fixes the joint axis as the *target frame's local Z*. Expressed in
-    the world/assembly frame it is the image of the local unit-Z point under the
-    world target frame ``world_target = parent_placement * target`` minus that
-    frame's origin — pure Location algebra, identical to what ``_mate_placement``
-    composes, so the axis is guaranteed consistent with the posed placement.
-    """
-
-    from build123d import Location
-
-    tip = (world_target * Location((0.0, 0.0, 1.0))).position
-    origin = world_target.position
-    direction = [float(tip.X) - float(origin.X), float(tip.Y) - float(origin.Y), float(tip.Z) - float(origin.Z)]
-    length = (direction[0] ** 2 + direction[1] ** 2 + direction[2] ** 2) ** 0.5
-    if length == 0:
-        return [0.0, 0.0, 0.0]
-    return [component / length for component in direction]
-
-
-# Mate kinds that carry a joint axis (a moving degree of freedom). ``rigid`` is
-# a URDF *fixed* joint and has no axis, so no ``axis`` key is exported for it.
-_KINEMATIC_KINDS = frozenset({"revolute", "prismatic", "cylindrical"})
-
-
-def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[str, Any]:
-    """Serialize the frames that define a resolved mate (ADR 0038, D-013).
-
-    Returns a JSON-safe record with the defining ``anchor`` and ``target``
-    frames, the zero-pose ``origin`` (the child's placement at joint value 0),
-    and — for kinematic kinds — the joint ``axis`` as a world-frame unit vector.
-    Together with the parent's own placement (always recorded under D-014) these
-    let a downstream consumer reconstruct the posed placement at any joint value
-    as ``parent * target * J(pose) * anchor⁻¹`` without the design source.
-
-    Computed here in ``_resolve_mates`` because this is the one place that holds
-    both the child entry and its parent entry — the parent is required to read a
-    ``RigidJoint``-spelled ``target`` off the parent shape (via ``_mate_frames``).
-    Real shapes compose build123d Locations; synthetic dict publications use the
-    same translation-only arithmetic as ``_mate_placement``.
-    """
-
-    anchor, target = _mate_frames(entry, parent)
-    kind, angle, travel = _mate_pose(entry["mate"])
-    export: dict[str, Any] = {
-        "anchor": _placement_record(anchor),
-        "target": _placement_record(target),
-    }
-
-    if isinstance(entry["object"], dict):
-        # Synthetic (kernel-free) path: frames are translation-only 3-sequences,
-        # so the world axis is the frame's untransformed local Z and the
-        # zero-pose origin is ``parent + target − anchor`` (travel excluded).
-        anchor_position = _placement_position(anchor) or [0.0, 0.0, 0.0]
-        target_position = _placement_position(target) or [0.0, 0.0, 0.0]
-        parent_position = _placement_position(parent.get("placement")) or [0.0, 0.0, 0.0]
-        origin_position = [
-            parent_value + target_value - anchor_value
-            for parent_value, target_value, anchor_value in zip(parent_position, target_position, anchor_position)
-        ]
-        export["origin"] = {"position": origin_position, "orientation": [0.0, 0.0, 0.0]}
-        # ADR 0048 (D-018): parent-relative origin. The parent placement is a
-        # pure translation here, so ``parent⁻¹ · origin_world`` is just
-        # ``origin_world − parent_position`` (which equals ``target − anchor``).
-        origin_in_parent = [
-            origin_value - parent_value for origin_value, parent_value in zip(origin_position, parent_position)
-        ]
-        export["origin_in_parent"] = {"position": origin_in_parent, "orientation": [0.0, 0.0, 0.0]}
-        if kind in _KINEMATIC_KINDS:
-            export["axis"] = [0.0, 0.0, 1.0]
-            # No parent rotation to remove -> parent-relative axis == world axis.
-            export["axis_in_parent"] = [0.0, 0.0, 1.0]
-            # ADR 0054 (D-034): the world joint frame (a point ON the axis + the
-            # world direction), at joint value 0 and at the posed value. The
-            # world target origin (parent + target here, translation-only) is a
-            # point on the axis; the pose adds ``travel`` along +Z. Synthetic
-            # mates are rigid/prismatic only, so there is no rotation to apply.
-            joint_origin_zero = [
-                parent_value + target_value
-                for parent_value, target_value in zip(parent_position, target_position)
-            ]
-            export["joint_world_zero"] = {"origin": joint_origin_zero, "axis": [0.0, 0.0, 1.0]}
-            export["joint_world"] = {
-                "origin": [joint_origin_zero[0], joint_origin_zero[1], joint_origin_zero[2] + travel],
-                "axis": [0.0, 0.0, 1.0],
-            }
-        return export
-
-    parent_placement = parent.get("placement")
-    world_target = _location_from(target)
-    if parent_placement is not None:
-        world_target = _location_from(parent_placement) * world_target
-    # Zero-pose origin: ``parent * target * anchor⁻¹`` — exactly what
-    # ``_mate_placement`` computes when the pose ``J`` is the identity (angle 0,
-    # travel 0), verified against its composition.
-    origin_location = world_target * _location_from(anchor).inverse()
-    export["origin"] = _placement_record(origin_location)
-    # ADR 0048 (D-018): parent-relative zero-pose origin for URDF ``<origin>``.
-    # ``parent_placement⁻¹ · origin_world`` re-expresses the world origin in the
-    # parent link frame; the round trip ``parent · origin_in_parent`` is exact.
-    # A root parent's identity placement composes as a no-op, so parent-relative
-    # equals world there (pinned by test).
-    parent_rotation = _placement_rotation(parent_placement)
-    if parent_placement is not None:
-        origin_in_parent = _location_from(parent_placement).inverse() * origin_location
-    else:
-        origin_in_parent = origin_location
-    export["origin_in_parent"] = _placement_record(origin_in_parent)
-    if kind in _KINEMATIC_KINDS:
-        world_axis = _world_axis(world_target)
-        export["axis"] = world_axis
-        # ADR 0048 (D-018): parent-relative axis for URDF ``<axis>``. An axis is a
-        # DIRECTION, so only the parent's rotation is inverted (``R_parentᵀ · v``);
-        # the parent translation must never shift the vector.
-        export["axis_in_parent"] = _apply_inverse_rotation(parent_rotation, world_axis)
-        # ADR 0054 (D-034): the resolved world joint frame — a world POINT on the
-        # joint axis plus the world axis DIRECTION — at joint value 0 and at the
-        # posed value. The joint axis is the target frame's local Z (ADR 0025), so
-        # ``world_target``'s origin is a canonical point on the axis (distinct from
-        # the child link ``origin`` above, which is ``world_target * anchor⁻¹``).
-        # The pose ``J = Location((0, 0, travel), (0, 0, angle))`` slides/rotates
-        # about that axis: for a revolute the origin and axis are invariant, for a
-        # prismatic the origin moves ``travel`` along the axis. Points get the full
-        # transform; the axis is rotation-only, which ``_world_axis`` enforces.
-        from build123d import Location
-
-        export["joint_world_zero"] = {
-            "origin": _placement_position(world_target),
-            "axis": world_axis,
-        }
-        world_posed = world_target * Location((0.0, 0.0, travel), (0.0, 0.0, angle))
-        export["joint_world"] = {
-            "origin": _placement_position(world_posed),
-            "axis": _world_axis(world_posed),
-        }
-    return export
-
-
-def _pose_range_warnings(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Warn when a resolved pose sits outside its declared joint limits.
-
-    The part is still placed at the requested pose — the geometry stays honest
-    to what was asked and downstream checks see the offending configuration —
-    so the warning is the machine-visible record of the limit violation.
-    """
-
-    spec = entry["mate"]
-    warnings: list[dict[str, Any]] = []
-    for pose_key, range_key in (("angle", "angle_range"), ("travel", "travel_range")):
-        declared = spec.get(range_key)
-        if declared is None:
-            continue
-        value = float(spec.get(pose_key, 0.0) or 0.0)
-        low, high = float(declared[0]), float(declared[1])
-        if not low <= value <= high:
-            warnings.append(
-                {
-                    "type": "mate_out_of_range",
-                    "label": entry["label"],
-                    "message": f"{pose_key} {value:g} outside declared {range_key} "
-                    f"[{low:g}, {high:g}] on {entry['label']!r}",
-                }
-            )
-    return warnings
-
-
-def _own_placement_is_nonidentity(obj: Any, tolerance: float = 1e-9) -> bool:
-    """Return True when a real shape carries its own non-identity transform (ADR 0053, D-028).
-
-    A part built as ``Pos(...) * shape`` (or moved/located) records that transform
-    on the build123d object's ``.location``. A mate later poses the shape with
-    ``obj.located(placement)``, which sets the location *absolutely* and discards
-    whatever ``.location`` the shape held — so a non-identity own location is the
-    exact thing a mate silently throws away (D-028).
-
-    The check is total and never raises: any object without a readable
-    ``.location`` (synthetic dicts, kernel-free stubs, anything unexpected)
-    returns ``False``. "Non-identity" means any position or orientation component
-    exceeds ``tolerance`` in absolute value — build123d spells the identity
-    orientation as ``(-0.0, 0.0, -0.0)``, so absolute values make the comparison
-    robust to signed zeros.
-    """
-
-    location = getattr(obj, "location", None)
-    if location is None:
-        return False
-    position = getattr(location, "position", None)
-    orientation = getattr(location, "orientation", None)
-    if position is None:
-        return False
-    components: list[float] = []
-    try:
-        components.extend(float(component) for component in tuple(position))
-        if orientation is not None:
-            components.extend(float(component) for component in tuple(orientation))
-    except (TypeError, ValueError):
-        return False
-    return any(abs(component) > tolerance for component in components)
-
-
-def _resolve_mates(published: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Resolve declarative mates into ordinary placements (ADR 0024).
-
-    Iterates to a fixpoint so chains resolve regardless of publish order. All
-    failure modes degrade to warnings rather than run failures: an unknown
-    target label, a parent that itself could not be placed, a frame/joint the
-    resolver cannot read, and mate cycles (whatever is left when no progress
-    is possible) each leave that part unplaced with a descriptive record.
-    """
-
-    index = {entry["label"]: entry for entry in published}
-    pending = {entry["label"]: entry for entry in published if entry.get("mate")}
-    unplaced: set[str] = set()
-    warnings: list[dict[str, Any]] = []
-    progressed = True
-    while pending and progressed:
-        progressed = False
-        for label in list(pending):
-            entry = pending[label]
-            to = entry["mate"].get("to")
-            parent = index.get(to)
-            if parent is None:
-                warnings.append(
-                    {
-                        "type": "mate_unresolved",
-                        "label": label,
-                        "message": f"no published object {to!r} to mate {label!r} to",
-                    }
-                )
-                unplaced.add(label)
-                del pending[label]
-                progressed = True
-                continue
-            if to in pending:
-                continue  # the parent's own mate must resolve first
-            if to in unplaced:
-                warnings.append(
-                    {
-                        "type": "mate_unresolved",
-                        "label": label,
-                        "message": f"mate target {to!r} is itself unplaced; {label!r} left unplaced",
-                    }
-                )
-                unplaced.add(label)
-                del pending[label]
-                progressed = True
-                continue
-            try:
-                # Resolve placement and its defining-frame export together, then
-                # assign atomically: a failure in either leaves the part unplaced
-                # with a warning rather than half-placed (ADR 0038 D-013).
-                placement = _mate_placement(entry, parent)
-                frame_export = _mate_frame_export(entry, parent)
-                # ADR 0053 (D-028): a mate poses the shape with located(placement),
-                # which discards any transform baked into the shape's own
-                # .location. Warn — but do not change the pose — when that is
-                # about to silently drop an own placement (e.g. Pos(...)*shape).
-                if _own_placement_is_nonidentity(entry["object"]):
-                    warnings.append(
-                        {
-                            "type": "placement_overridden_by_mate",
-                            "label": label,
-                            "message": f"{label!r} carries its own placement "
-                            f"(Pos/move/located) which the mate on {to!r} discards; "
-                            "the part is posed by the mate only",
-                        }
-                    )
-                entry["placement"] = placement
-                entry["mate_export"] = frame_export
-                warnings.extend(_pose_range_warnings(entry))
-            except Exception as exc:
-                warnings.append({"type": "mate_failed", "label": label, "message": str(exc)})
-                unplaced.add(label)
-            del pending[label]
-            progressed = True
-    cycle_labels = sorted(pending)
-    for label in cycle_labels:
-        warnings.append(
-            {
-                "type": "mate_unresolved",
-                "label": label,
-                "message": f"mate cycle involving {cycle_labels}; {label!r} left unplaced",
-            }
-        )
-    return warnings
-
 
 def _translate_bbox(bbox: dict[str, list[float]], position: list[float]) -> dict[str, list[float]]:
     """Shift a synthetic bounding box by a placement translation."""
@@ -657,6 +160,7 @@ def _translate_bbox(bbox: dict[str, list[float]], position: list[float]) -> dict
         shifted["max"] = [value + offset for value, offset in zip(bbox["max"], position)]
         shifted["size"] = [high - low for low, high in zip(shifted["min"], shifted["max"])]
     return shifted
+
 
 
 def _normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
@@ -673,11 +177,11 @@ def _normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         # part-frame box verbatim.
         if "bbox" in normalized:
             normalized["bbox_local"] = _normalize_bbox(obj["bbox"])
-        position = _placement_position(placement)
+        position = placement_position(placement)
         if position is not None and "bbox" in normalized:
             normalized["bbox"] = _translate_bbox(normalized["bbox"], position)
     else:
-        placed = _placed_object(entry)
+        placed = placed_object(entry)
         bbox_method = getattr(placed, "bounding_box", None)
         bbox = _normalize_bbox(bbox_method() if callable(bbox_method) else getattr(placed, "bbox", {}))
         # ADR 0049 (D-025): the part-frame bbox is the bounding box of the
@@ -712,9 +216,9 @@ def _normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         normalized["bbox"] = _normalize_bbox(normalized["bbox"])
     if "bbox_local" in normalized:
         normalized["bbox_local"] = _normalize_bbox(normalized["bbox_local"])
-    placement_record = _placement_record(placement)
-    if placement_record is not None:
-        normalized["placement"] = placement_record
+    recorded_placement = placement_record(placement)
+    if recorded_placement is not None:
+        normalized["placement"] = recorded_placement
     elif not entry.get("mate"):
         # ADR 0038 (D-014): a root/unmated part with no placement sits at the
         # assembly origin — record an explicit identity so consumers need no
@@ -742,6 +246,7 @@ def _normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
             mate_record.update(entry["mate_export"])
         normalized["mate"] = mate_record
     return normalized
+
 
 
 def _apply_material_density(
@@ -853,6 +358,7 @@ def _apply_material_density(
     return warnings
 
 
+
 def _apply_link_frame_inertia_mass(published: list[dict[str, Any]]) -> None:
     """Emit the mass-scaled link-frame inertia tensor when a density resolved (ADR 0047).
 
@@ -903,6 +409,7 @@ def _apply_link_frame_inertia_mass(published: list[dict[str, Any]]) -> None:
         }
 
 
+
 def _export_build123d_object(entry: dict[str, Any], run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Export a real build123d object when build123d is available.
 
@@ -911,7 +418,7 @@ def _export_build123d_object(entry: dict[str, Any], run_dir: Path) -> tuple[list
     inspection may still be useful to the agent.
     """
 
-    obj = _placed_object(entry)
+    obj = placed_object(entry)
     if isinstance(obj, dict):
         return [], []
 
@@ -952,6 +459,7 @@ def _export_build123d_object(entry: dict[str, Any], run_dir: Path) -> tuple[list
                 }
             )
     return exports, warnings
+
 
 
 def _export_assembly(
@@ -997,7 +505,7 @@ def _export_assembly(
     try:
         # located() already baked each placement into the per-part shapes, so
         # the compound is the assembly exactly as the checks observed it.
-        combined = Compound(children=[_placed_object(entry) for entry in real_entries])
+        combined = Compound(children=[placed_object(entry) for entry in real_entries])
     except Exception as exc:
         return [], [
             {"type": "export_failed", "format": "assembly", "label": "assembly", "message": str(exc)}
@@ -1029,6 +537,7 @@ def _export_assembly(
     return exports, warnings
 
 
+
 def _reference_face(profile: Any) -> Any:
     """Return a planar face defining ``profile``'s plane, if one is derivable.
 
@@ -1051,6 +560,7 @@ def _reference_face(profile: Any) -> Any:
         return Face(profile)
     except Exception:
         return None
+
 
 
 def _flatten_to_xy(profile: Any) -> Any:
@@ -1089,6 +599,7 @@ def _flatten_to_xy(profile: Any) -> Any:
     return flattened
 
 
+
 def _write_dxf(
     profile: Any,
     layer: str,
@@ -1115,6 +626,7 @@ def _write_dxf(
         for shape in shapes:
             dxf.add_shape(shape, extra_layer)
     dxf.write(target)
+
 
 
 def _auto_flat_profile(obj: Any) -> tuple[Any, float | None, str | None]:
@@ -1169,6 +681,7 @@ def _auto_flat_profile(obj: Any) -> tuple[Any, float | None, str | None]:
     return profile, float(thickness), None
 
 
+
 def _profile_area(profile: Any) -> float | None:
     """Planar area of a flat profile (outer outline minus interior cutouts)."""
 
@@ -1176,6 +689,7 @@ def _profile_area(profile: Any) -> float | None:
         return float(profile.area)
     except Exception:
         return None
+
 
 
 def _flat_export_record(
@@ -1199,6 +713,7 @@ def _flat_export_record(
     if area_mm2 is not None:
         record["area_mm2"] = area_mm2
     return record
+
 
 
 def _export_flats(flats: list[dict[str, Any]], run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1233,6 +748,7 @@ def _export_flats(flats: list[dict[str, Any]], run_dir: Path) -> tuple[list[dict
     return exports, warnings
 
 
+
 def _auto_export_flats(
     published_entries: list[dict[str, Any]],
     explicit_flat_labels: set[str],
@@ -1251,7 +767,7 @@ def _auto_export_flats(
     warnings: list[dict[str, Any]] = []
     for entry in published_entries:
         label = entry["label"]
-        obj = _placed_object(entry)
+        obj = placed_object(entry)
         if isinstance(obj, dict):
             continue
         if label in explicit_flat_labels or entry.get("flat") is not None:
@@ -1278,6 +794,7 @@ def _auto_export_flats(
         except Exception as exc:
             warnings.append({"type": "flat_export_failed", "label": label, "message": str(exc)})
     return exports, warnings
+
 
 
 def _export_sheet_metal(entry: dict[str, Any], run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1315,6 +832,7 @@ def _export_sheet_metal(entry: dict[str, Any], run_dir: Path) -> tuple[list[dict
         return [], [{"type": "flat_export_failed", "label": label, "message": str(exc)}]
 
 
+
 def _export_bend_table(
     sheet_metal_entries: list[dict[str, Any]], run_dir: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1344,6 +862,7 @@ def _export_bend_table(
         return [], [{"type": "bend_table_failed", "message": str(exc)}]
 
 
+
 def _runtime_metadata() -> dict[str, Any]:
     """Capture runtime versions that affect reproducibility."""
 
@@ -1360,6 +879,7 @@ def _runtime_metadata() -> dict[str, Any]:
     }
 
 
+
 def _load_module(source_path: Path) -> ModuleType:
     """Load the design source as an isolated Python module."""
 
@@ -1371,6 +891,7 @@ def _load_module(source_path: Path) -> ModuleType:
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
+
 
 
 def _execute_design(source_path: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -1388,6 +909,7 @@ def _execute_design(source_path: Path, params: dict[str, Any]) -> dict[str, Any]
     return registry
 
 
+
 def _stream_text(stream: str | bytes | None) -> str:
     """Normalize subprocess output streams to text for diagnostics."""
 
@@ -1396,6 +918,7 @@ def _stream_text(stream: str | bytes | None) -> str:
     if isinstance(stream, bytes):
         return stream.decode(errors="replace")
     return stream
+
 
 
 def _base_diagnostics(source_path: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -1413,6 +936,7 @@ def _base_diagnostics(source_path: Path, params: dict[str, Any]) -> dict[str, An
         "warnings": [],
         "exports": [],
     }
+
 
 
 def _write_worker_failure(
@@ -1441,6 +965,7 @@ def _write_worker_failure(
     return diagnostics
 
 
+
 def _attach_captured_streams(run_dir: Path, stdout: str, stderr: str) -> dict[str, Any]:
     """Add worker stdout/stderr to diagnostics without changing semantics."""
 
@@ -1450,6 +975,7 @@ def _attach_captured_streams(run_dir: Path, stdout: str, stderr: str) -> dict[st
     diagnostics["captured_stderr"] = stderr
     write_json(diagnostics_path, diagnostics)
     return diagnostics
+
 
 
 def _payload_from_diagnostics(run_id: str, run_dir: Path, diagnostics: dict[str, Any]) -> dict[str, Any]:
@@ -1462,6 +988,7 @@ def _payload_from_diagnostics(run_id: str, run_dir: Path, diagnostics: dict[str,
         "published": [obj["label"] for obj in diagnostics.get("published", [])],
         "errors": diagnostics.get("errors", []),
     }
+
 
 
 def run_design(

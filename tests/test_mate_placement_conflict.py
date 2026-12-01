@@ -56,7 +56,7 @@ def test_own_placement_nonidentity_helper():
     """The helper flags a non-identity ``.location`` and nothing else."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _own_placement_is_nonidentity
+    from cadx.placement import _own_placement_is_nonidentity
 
     class _Loc:
         def __init__(self, position, orientation):
