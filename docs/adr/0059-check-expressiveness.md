@@ -98,4 +98,26 @@ a reason other than a case this ADR makes valid.
 
 ## After Action Report
 
-Pending.
+All success criteria are met. `tests/test_check_expressiveness.py` adds 35
+kernel-free tests (one stubs `build123d.import_step`); 32 failed before the
+change and 3 passed, the 3 pinning unchanged behavior (`feature_count` with
+`equals`, `feature_dimension` with `equals`, an unscoped `bend`).
+
+- `interference` records `method`, and an `aabb` record names its reason and
+  the objects without a STEP export. Verdicts are unchanged: the interference
+  tests in `test_evaluator_robustness.py`, `test_assembly_robustness.py`,
+  `test_assembly_placement.py`, and `test_kinematic_joints.py` pass unchanged.
+- `feature_count` and `feature_dimension` share `_feature_selector` and
+  `_select_features`; `_resolve_features` (alignment) now uses the same filter.
+- `bend` takes `object: obj.<label>`; `_check_bend` gained an optional
+  `spatial` argument so the direct call in `test_sheet_metal_bend.py` still
+  works.
+
+One existing test input changed because this ADR makes it valid:
+`test_evaluator_robustness.py::test_malformed_check_fails_alone[feature_count-no-equals]`
+used `min: 1` as its "no expectation" example. It now uses `minimum: 1`; the
+assertions are unchanged.
+
+A behavior change beyond the brief's list: a `feature_count` without `kind` or
+`selector` used to fail with `missing key 'kind'`; it now counts every feature,
+matching `feature_dimension` (decision 3).

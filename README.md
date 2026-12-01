@@ -124,10 +124,20 @@ check `type`s:
 - `clearance` — minimum gap between two objects; AABB by default, exact BREP with
   `method: exact`. An unknown label or a reference without `obj.` fails that
   check with an `error` naming it; the rest of the file still evaluates.
-- `feature_count` — number of features of a `kind` (e.g. `cylindrical_hole`).
-- `feature_dimension` — a property across features selected by kind.
+- `feature_count` — number of selected features against `equals` or a
+  `min`/`max` range (ADR 0059).
+- `feature_dimension` — a `property` of every selected feature against
+  `equals` or a `min`/`max` range with `tolerance`; an empty selection fails.
+  Both feature checks select with `selector: {id}` or
+  `selector: {kind, source_object}` (either key optional; `source_object` is
+  `obj.<label>`), the grammar `feature_alignment` uses. A top-level `kind` is
+  shorthand for `selector.kind`; giving both fails the check. No selector
+  selects every feature.
 - `feature_alignment` — two features (holes) are coaxial and diameter-compatible.
-- `interference` — no pair of solids overlaps (BREP intersection volume).
+- `interference` — no pair of solids overlaps (BREP intersection volume). The
+  record's `method` is `exact` when every selected object has a STEP export.
+  Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
+  record adds `fallback_reason` and `objects_without_step`.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
 - `stability` — the projected center of mass lies inside a support polygon.
 - `view_cone` — targets lie inside a field-of-view cone (apex point, `axis`
@@ -140,6 +150,9 @@ check `type`s:
   failing target names its worst point, angle, and reason
   (`angle_exceeds_half_angle` / `behind_apex` / `occluded`).
 - `bend` — sheet-metal bend count/angle/radius/direction from `bends.json`.
+  Without `object` the clauses span every sheet-metal part in the run; with
+  `object: obj.<label>` they judge only that part's bends. An `object` that is
+  not a published part fails the check with an `error`.
 - `manufacturability` — laser/sheet DFM rules (min hole diameter, slot width,
   web, hole-to-edge, bend radius, hole-to-bend, min flange) parameterized by
   thickness. Each rule's limit is an absolute `min` (mm) or `factor * thickness`.

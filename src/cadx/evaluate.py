@@ -378,40 +378,77 @@ def _check_exact_clearance(run_dir: Path, check: dict[str, Any]) -> dict[str, An
     }
 
 
-def _check_feature_count(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
-    """Count features by kind, such as cylindrical holes."""
+def _feature_selector(check: dict[str, Any]) -> dict[str, Any]:
+    """Return the effective feature selector of a feature check (ADR 0059).
 
-    observed = sum(1 for feature in spatial.get("features", []) if feature.get("kind") == check["kind"])
-    expected = check["equals"]
+    ``selector`` uses the :func:`_resolve_features` grammar; a top-level
+    ``kind`` is shorthand for ``selector.kind`` (the original ``feature_count``
+    form). Raises ``ValueError`` when both name a kind, because it is unclear
+    which one the author meant.
+    """
+
+    selector = dict(check.get("selector") or {})
+    if "kind" in check:
+        if "kind" in selector:
+            raise ValueError("give 'kind' either at the top level or in 'selector', not both")
+        selector["kind"] = check["kind"]
+    return selector
+
+
+def _select_features(spatial: dict[str, Any], selector: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return every feature matching ``selector``; no match is an empty list."""
+
+    features = spatial.get("features", [])
+    if "id" in selector:
+        return [feature for feature in features if feature.get("id") == selector["id"]]
+    kind = selector.get("kind")
+    source = selector.get("source_object")
+    return [
+        feature
+        for feature in features
+        if (kind is None or feature.get("kind") == kind)
+        and (source is None or feature.get("source_object") == source)
+    ]
+
+
+def _check_feature_count(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
+    """Count the selected features against ``equals``/``min``/``max`` (ADR 0059)."""
+
+    selected = _select_features(spatial, _feature_selector(check))
+    missing = _missing_expectation_error(check)
+    if missing is not None:
+        return {"id": check["id"], "type": "feature_count", "status": "fail", "observed": len(selected), "error": missing}
     return {
         "id": check["id"],
         "type": "feature_count",
-        "status": "pass" if observed == expected else "fail",
-        "observed": observed,
-        "expected": expected,
+        "status": "pass" if _numeric_status(len(selected), check) else "fail",
+        "observed": len(selected),
+        "expected": _numeric_expectation(check),
     }
 
 
 def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate a property across all features selected by kind."""
+    """Judge a property of every selected feature against ``equals``/``min``/``max``.
 
-    selector = check.get("selector", {})
-    selected = [
-        feature
-        for feature in spatial.get("features", [])
-        if selector.get("kind") is None or feature.get("kind") == selector["kind"]
-    ]
+    An empty selection fails: there is nothing to judge.
+    """
+
+    selected = _select_features(spatial, _feature_selector(check))
     property_name = check["property"]
     observed = [feature.get(property_name) for feature in selected]
-    expected = check["equals"]
     tolerance = check.get("tolerance", 0)
     result = {
         "id": check["id"],
         "type": "feature_dimension",
         "observed": observed,
-        "expected": expected,
+        "expected": _numeric_expectation(check),
         "tolerance": tolerance,
     }
+    missing = _missing_expectation_error(check)
+    if missing is not None:
+        result["status"] = "fail"
+        result["error"] = missing
+        return result
     # A selected feature may simply not carry the property (or carry a
     # non-numeric value); that is an authoring/publication mismatch, so the one
     # check fails with the offending feature named rather than crashing the
@@ -426,9 +463,7 @@ def _check_feature_dimension(spatial: dict[str, Any], check: dict[str, Any]) -> 
                 f"feature {feature.get('id')!r} has no numeric {property_name!r} (got {value!r})"
             )
             return result
-    passed = bool(values) and all(
-        _within_tolerance(value, float(expected), float(tolerance)) for value in values
-    )
+    passed = bool(values) and all(_numeric_status(value, check) for value in values)
     result["status"] = "pass" if passed else "fail"
     return result
 
@@ -442,19 +477,9 @@ def _resolve_features(spatial: dict[str, Any], selector: dict[str, Any]) -> tupl
     than relying on detection order being identical across parts.
     """
 
-    features = spatial.get("features", [])
+    matches = _select_features(spatial, selector)
     if "id" in selector:
-        matches = [feature for feature in features if feature.get("id") == selector["id"]]
         return matches, None if matches else f"no feature with id {selector['id']!r}"
-
-    kind = selector.get("kind")
-    source = selector.get("source_object")
-    matches = [
-        feature
-        for feature in features
-        if (kind is None or feature.get("kind") == kind)
-        and (source is None or feature.get("source_object") == source)
-    ]
     return matches, None if matches else f"no feature matching {selector!r}"
 
 
@@ -648,12 +673,20 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
             "overlaps": [],
             "tolerance": tolerance,
         }
+    fallback_reason = None
     try:
         step_index = _step_export_index(run_dir)
-    except Exception:
+    except Exception as exc:
         step_index = {}
+        fallback_reason = f"no readable diagnostics.json to find STEP exports: {exc}"
 
-    use_exact = len(selected) >= 2 and all(obj["label"] in step_index for obj in selected)
+    # ADR 0059: the method is chosen per check, never per pair, and recorded.
+    without_step = [obj["label"] for obj in selected if obj["label"] not in step_index]
+    if len(selected) < 2:
+        fallback_reason = "fewer than two objects selected; no pair to measure"
+    elif without_step and fallback_reason is None:
+        fallback_reason = "every pair uses bounding-box overlap because some objects have no STEP export"
+    use_exact = fallback_reason is None
     pairs: list[list[str]] = []
     overlaps: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -703,10 +736,14 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
         "id": check["id"],
         "type": "interference",
         "status": "pass" if not pairs and not errors else "fail",
+        "method": "exact" if use_exact else "aabb",
         "pairs": pairs,
         "overlaps": overlaps,
         "tolerance": tolerance,
     }
+    if not use_exact:
+        result["fallback_reason"] = fallback_reason
+        result["objects_without_step"] = without_step
     if errors:
         result["error"] = "; ".join(errors)
     return result
@@ -882,14 +919,34 @@ def _check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     return result
 
 
-def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
+def _check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | None = None) -> dict[str, Any]:
     """Assert sheet-metal bends from ``bends.json`` (ADR 0016).
 
     Optional clauses: ``count`` (exact bend count), and ``angle`` /
     ``inside_radius`` / ``direction`` which require at least one bend matching the
     value (numeric clauses within ``tolerance``). A run with no bend table fails
     with a descriptive error rather than raising.
+
+    ``object: obj.<label>`` restricts every clause to that part's bend rows
+    (ADR 0059). The label must be an object in ``spatial``; a typo would
+    otherwise read as a part with no bends.
     """
+
+    label = None
+    if "object" in check:
+        ref = check["object"]
+        try:
+            label = _label_from_ref(ref)
+        except (ValueError, AttributeError):
+            label = None
+        if label is None or label not in _object_index(spatial or {}):
+            return {
+                "id": check["id"],
+                "type": "bend",
+                "status": "fail",
+                "object": ref,
+                "error": f"no object {ref!r}; expected obj.<label> of a published part",
+            }
 
     try:
         table = read_json(run_dir / "bends.json")
@@ -903,6 +960,8 @@ def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
         }
 
     bends = table.get("bends", [])
+    if label is not None:
+        bends = [bend for bend in bends if bend.get("label") == label]
     tolerance = float(check.get("tolerance", 0))
     passed = True
     if "count" in check:
@@ -917,13 +976,16 @@ def _check_bend(run_dir: Path, check: dict[str, Any]) -> dict[str, Any]:
         passed = passed and any(bend.get("direction") == check["direction"] for bend in bends)
 
     expected = {key: check[key] for key in ("count", "angle", "inside_radius", "direction") if key in check}
-    return {
+    result = {
         "id": check["id"],
         "type": "bend",
         "status": "pass" if passed else "fail",
         "observed": {"count": len(bends), "bends": bends},
         "expected": expected,
     }
+    if label is not None:
+        result["object"] = check["object"]
+    return result
 
 
 def _run_param_set(
@@ -1469,7 +1531,7 @@ def _dispatch_check(
     if check_type == "view_cone":
         return _check_view_cone(spatial, check)
     if check_type == "bend":
-        return _check_bend(run_dir, check)
+        return _check_bend(run_dir, check, spatial)
     if check_type == "manufacturability":
         return evaluate_manufacturability(spatial, check)
     if check_type == "parametric":
