@@ -84,3 +84,6 @@ check_untyped_defs = true
 [[tool.mypy.overrides]]
 module = ["OCP.*", "PIL", "PIL.*", "apexmesh_client"]
 ignore_missing_imports = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
