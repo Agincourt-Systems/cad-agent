@@ -383,9 +383,9 @@ def test_mass_properties_without_kernel_omits_optional_keys():
     """A non-build123d object yields only volume/area, never null CoM/inertia."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _mass_properties
+    from cadx.mass import mass_properties
 
-    props = _mass_properties(object())
+    props = mass_properties(object())
     assert set(props) == {"volume", "area"}
     assert "center_of_mass" not in props
     assert "matrix_of_inertia" not in props

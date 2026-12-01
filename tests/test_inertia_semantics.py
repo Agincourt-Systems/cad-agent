@@ -48,9 +48,9 @@ def test_mass_properties_semantics_paired():
     kernel-free object (extends the ADR 0015 no-null guarantee)."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _mass_properties
+    from cadx.mass import mass_properties
 
-    props = _mass_properties(object())
+    props = mass_properties(object())
     assert "matrix_of_inertia" not in props
     assert "matrix_of_inertia_semantics" not in props
 

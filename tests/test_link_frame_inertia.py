@@ -86,9 +86,9 @@ def test_link_frame_semantics_paired():
     neither for a kernel-free object (extends the ADR 0015/0037 guarantee)."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _mass_properties
+    from cadx.mass import mass_properties
 
-    props = _mass_properties(object())
+    props = mass_properties(object())
     assert "inertia_link_frame" not in props
     assert "inertia_link_frame_semantics" not in props
 

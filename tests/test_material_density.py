@@ -88,7 +88,7 @@ def test_resolve_known_materials():
 
 def test_explicit_density_overrides_material():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _apply_material_density
+    from cadx.mass import apply_material_density
 
     records = [
         {
@@ -98,7 +98,7 @@ def test_explicit_density_overrides_material():
             "mass_properties": {"volume": 1000.0},
         }
     ]
-    _apply_material_density(records, part_meta=[])
+    apply_material_density(records, part_meta=[])
     meta = records[0]["metadata"]
     assert meta["density"] == pytest.approx(0.005)  # explicit wins
     assert meta["density_source"] == "explicit"
@@ -107,7 +107,7 @@ def test_explicit_density_overrides_material():
 
 def test_unknown_material_records_unresolved():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _apply_material_density
+    from cadx.mass import apply_material_density
 
     records = [
         {
@@ -117,7 +117,7 @@ def test_unknown_material_records_unresolved():
             "mass_properties": {"volume": 1000.0},
         }
     ]
-    _apply_material_density(records, part_meta=[])
+    apply_material_density(records, part_meta=[])
     meta = records[0]["metadata"]
     assert meta["density_resolved"] is False
     assert "density" not in meta  # no guess
@@ -128,7 +128,7 @@ def test_part_meta_material_join():
     """Material declared via publish_part_meta reaches the spatial record."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.runner import _apply_material_density
+    from cadx.mass import apply_material_density
 
     records = [
         {
@@ -139,7 +139,7 @@ def test_part_meta_material_join():
         }
     ]
     part_meta = [{"label": "rail", "material": "6061-T6"}]
-    _apply_material_density(records, part_meta=part_meta)
+    apply_material_density(records, part_meta=part_meta)
     meta = records[0]["metadata"]
     assert meta["density"] == pytest.approx(0.00270)
     assert meta["density_source"] == "material:6061-T6"
