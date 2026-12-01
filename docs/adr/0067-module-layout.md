@@ -55,6 +55,13 @@ removed before this ADR.
    | `cadx/exports.py` | per-part and assembly STEP/STL/GLB, DXF flat patterns, sheet-metal DXF, bend table (ADRs 0013, 0016, 0023) | `export_build123d_object`, `export_assembly`, `export_flats`, `auto_export_flats`, `export_sheet_metal`, `export_bend_table` | `_reference_face`, `_flatten_to_xy`, `_write_dxf`, `_auto_flat_profile`, `_profile_area`, `_flat_export_record` |
    | `cadx/runner.py` | process control: load and execute the design, spawn the worker, write parent-side failure diagnostics | `run_design` (unchanged), `execute_design`, `runtime_metadata` | `_load_module`, `_stream_text`, `_base_diagnostics`, `_write_worker_failure`, `_attach_captured_streams`, `_payload_from_diagnostics` |
 
+   One local variable changes name: `normalize_published` held the placement
+   record in a local called `placement_record`, which would shadow the newly
+   public function of that name and raise `UnboundLocalError`; it is now
+   `recorded_placement`. In `mass.py`, the locals called `mass_properties`
+   in the two `apply_*` passes shadow the module function of that name; they
+   never call it, so they are left as they were.
+
    `execute_design` stays in `runner.py` because loading and executing the
    design source is the process boundary that `run_design` manages; the
    worker calls it inside the child process.
@@ -120,9 +127,8 @@ removed before this ADR.
   exporters share the error-record shape. One `exports.py` of about 450 lines
   keeps one concern (writing files from published geometry).
 - **Put `resolve_export_path` in `files.py`.** `files.py` already holds run
-  directory I/O, so it fits there, but the brief asks for one home for the
-  shared helpers; splitting them across two modules would make the next
-  duplicate harder to find.
+  directory I/O, so it fits there, but splitting the shared helpers across two
+  modules would make the next duplicate harder to find.
 - **Re-export moved names from `runner.py`.** Rejected: aliases would keep the
   old coupling alive and hide which module owns a function.
 
@@ -141,7 +147,52 @@ removed before this ADR.
 
 ## Failure criteria
 
-- Any changed byte in `diagnostics.json`, `spatial.json`, exports, warnings,
-  errors, or CLI output for the same design.
+- For the same designs, any changed byte in `diagnostics.json`,
+  `spatial.json`, `checks.json`, `report.md`, `bom.*`, SVG, PNG, or STL
+  outputs, or in CLI stdout, other than traceback frames. Traceback frames
+  name source files, line numbers, and functions, so a move changes them by
+  construction (for example `_execute_design` becomes `execute_design`).
+  DXF, STEP, and GLB files embed timestamps and GUIDs and differ between two
+  runs of the same code; they must differ only in the same way.
 - A test assertion changed for any reason other than an import path.
 - A re-export alias other than `run_design` left in `runner.py`.
+
+## After Action Report
+
+Measured on branch `opus/adr-0067-module-layout`, 2026-12-01.
+
+- **Collision test.** `tests/test_module_layout.py` (2 tests) failed 2 of 2
+  before the rename: after importing every submodule, `from cadx import
+  publish` returned `<module 'cadx.publish'>`. Both pass after it.
+- **Full suite.** 848 collected (846 at 515cf23 plus the 2 new tests):
+  `1 failed, 847 passed in 743.58s`. The failure,
+  `test_detected_fact_merge.py::test_starter_holes_get_an_axis_and_feature_alignment_evaluates`,
+  is a defect of 515cf23, not of this ADR: the test expects `cadx evaluate`
+  to exit 0 on a failing check, which ADR 0061 changed to exit 1. The same
+  command gives exit 1 and the same `checks.json` on 515cf23 source. Master
+  fixed the test in ca5d3a3, after this branch was cut.
+- **No behavior change.** A fixed script (`cadx init`, run, evaluate, bom,
+  render of the starter; an assembly with revolute and prismatic mates, a
+  range warning, an own-placement warning, synthetic and orphan mates,
+  explicit and auto flats, sheet metal, materials, and a toleranced feature;
+  a mate cycle, a missing joint, and a part labeled `assembly`; a raising
+  design; a result-only design; a missing source; a missing params file;
+  compare; sweep) was run on f2365d5 and on the final code. Every JSON,
+  YAML, Markdown, CSV, SVG, PNG, and STL file and all CLI stdout were
+  byte-identical except traceback frames (line numbers, and
+  `_execute_design` now `execute_design`). DXF, STEP, and GLB files differed
+  only in timestamps and GUIDs, exactly as two runs of the final code differ
+  from each other. A separate check confirmed that each of the 46 top-level
+  definitions taken from `runner.py` is verbatim apart from the renames and
+  the one local variable named in decision 2.
+- **One definition per merged helper.** The grep finds `vector_from`,
+  `resolve_export_path`, `object_index`, and `point_segment_distance` once
+  each, in `shared.py`.
+- **runner.py** is 225 lines (from 1,537) and holds only the process-control
+  functions in the decision 2 table.
+- **No private cross-module imports.** No `from cadx.<module> import _<name>`
+  remains in `src/cadx/`; `worker.py` imports only public names. No
+  exception was needed.
+
+Residuals: `tests/test_density_unit_contract.py` still carries a comment
+explaining the old shadowing; its `cadx.registry` import remains correct.
