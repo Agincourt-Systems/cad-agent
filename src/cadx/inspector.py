@@ -192,20 +192,17 @@ def _perpendicular_basis(unit: list[float]) -> tuple[list[float], list[float]]:
     return first, second
 
 
-def _is_convex(face: Any, axis: list[float], origin: list[float] | None = None) -> bool:
+def _is_convex(face: Any, axis: list[float], origin: list[float]) -> bool:
     """True when the material is inside a face of revolution (a boss), False
     when it surrounds the face (a hole). ADR 0066, ADR 0073.
 
     ``Face.normal_at`` honours the face orientation, so it is the solid's
     outward normal: it points away from the axis on a boss and toward the
-    axis in a hole. ``origin`` is a point on the axis (mm); it defaults to
-    ``face.axis_of_rotation``, which build123d provides for cylinders only.
+    axis in a hole. ``origin`` is a point on the axis (mm).
     """
 
     point = vector_from(face.position_at(0.5, 0.5))
     normal = vector_from(face.normal_at(0.5, 0.5))
-    if origin is None:
-        origin = vector_from(face.axis_of_rotation.position)
     unit = _unit(axis)
     offset = [p - o for p, o in zip(point, origin, strict=True)]
     along = _dot(offset, unit)
@@ -265,6 +262,30 @@ def _end_is_open(
         if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=True)]):
             return False
     return True
+
+
+def _cylinder_of(face: Any) -> tuple[list[float], list[float], float] | None:
+    """A point on a cylindrical face's axis (mm), the axis direction (unit
+    vector), and the radius (mm); ``None`` when the surface is not a cylinder.
+
+    Read from OCCT's surface adaptor, which applies the face location and
+    looks through a ``Geom_RectangularTrimmedSurface``. build123d's
+    ``Face.radius`` and ``Face.axis_of_rotation`` return ``None`` for a
+    trimmed cylinder, which a boolean can leave behind (a slot cut by a box
+    and two cylinders), although ``geom_type`` still says CYLINDER. Every
+    cylinder read goes through here so no read site can miss that case.
+    """
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+
+    adaptor = BRepAdaptor_Surface(face.wrapped)
+    if adaptor.GetType() != GeomAbs_Cylinder:
+        return None
+    cylinder = adaptor.Cylinder()
+    position = vector_from(cylinder.Location().Coord())
+    direction = vector_from(cylinder.Axis().Direction().Coord())
+    return position, direction, float(cylinder.Radius())
 
 
 def _plane_feature(face: Any, label: str, index: int) -> dict[str, Any]:
@@ -532,9 +553,14 @@ def _detected_topology_features(
         if not geom_type.endswith("CYLINDER"):
             continue
 
-        axis = vector_from(face.axis_of_rotation.direction)
+        measured_cylinder = _cylinder_of(face)
+        if measured_cylinder is None:
+            # Unreachable for a real face, whose geom_type comes from the same
+            # adaptor; skipping keeps a face that cannot be measured from
+            # failing the whole part.
+            continue
+        axis_position, axis, radius = measured_cylinder
         axis_index = _dominant_axis(axis)
-        radius = float(face.radius)
         # A full cylinder spans one diameter across its axis: a bounding-box
         # test that needs a box aligned with the cylinder axis, as do the axial
         # extent and the axis point. Detection runs on the PLACED part, and a
@@ -560,7 +586,7 @@ def _detected_topology_features(
         if full_cylinder:
             # ADR 0066: the side the material is on decides hole or boss, and
             # a hole is through when both of its ends are open.
-            convex = _is_convex(face, axis)
+            convex = _is_convex(face, axis, axis_position)
             through = False
             if not convex:
                 if inside is None:
@@ -594,12 +620,12 @@ def _detected_topology_features(
                     "axis": axis,
                     # Position of a point on the axis of rotation LINE, used to tell
                     # concentric bend-arc faces (same line) from displaced slot ends.
-                    "axis_pos": vector_from(face.axis_of_rotation.position),
+                    "axis_pos": axis_position,
                     "axis_index": axis_index,
                     "radius": radius,
                     "through": extent > 1e-5,
                     # Tells a sharp bend's outer arc from a slot end.
-                    "convex": _is_convex(face, axis),
+                    "convex": _is_convex(face, axis, axis_position),
                 }
             )
 
