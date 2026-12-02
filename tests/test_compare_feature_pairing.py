@@ -219,22 +219,27 @@ def test_widened_plate_keeps_holes_and_reports_moved_faces(tmp_path):
     assert set(features["changed"]["feat.auto_plate_planar_datum_3"]) == {"center", "area"}
 
 
-def test_added_first_hole_with_the_others_moved_can_mispair(tmp_path):
-    # Pass one finds no geometric match, so pass two pairs by id, which is
-    # what id pairing always did: each old hole is paired with the new-run
-    # hole that took its number, and the last new hole is the one "added".
+def test_added_first_hole_with_the_others_moved_pairs_by_displacement(tmp_path):
+    # Pass one finds no geometric match. Pass two (ADR 0080) makes the id
+    # pass's three pairs with the least total squared displacement (75 mm^2
+    # against the id pairing's 550), so the hole at x = 0 is the added one.
     left = [_hole(1, 10.0), _hole(2, 30.0), _hole(3, 50.0)]
     right = [_hole(1, 0.0), _hole(2, 15.0), _hole(3, 35.0), _hole(4, 55.0)]
     features = _compare(tmp_path, left, right)["changes"]["features"]
 
-    assert features["added"] == ["feat.auto_plate_cylindrical_hole_4"]
+    assert features["added"] == ["feat.auto_plate_cylindrical_hole_1"]
     assert features["removed"] == []
     assert {fid: change["center"]["right"][0] for fid, change in features["changed"].items()} == {
-        "feat.auto_plate_cylindrical_hole_1": 0.0,
-        "feat.auto_plate_cylindrical_hole_2": 15.0,
-        "feat.auto_plate_cylindrical_hole_3": 35.0,
+        "feat.auto_plate_cylindrical_hole_1": 15.0,
+        "feat.auto_plate_cylindrical_hole_2": 35.0,
+        "feat.auto_plate_cylindrical_hole_3": 55.0,
     }
-    assert features["renumbered"] == {}
+    assert all(list(change) == ["center"] for change in features["changed"].values())
+    assert features["renumbered"] == {
+        "feat.auto_plate_cylindrical_hole_1": "feat.auto_plate_cylindrical_hole_2",
+        "feat.auto_plate_cylindrical_hole_2": "feat.auto_plate_cylindrical_hole_3",
+        "feat.auto_plate_cylindrical_hole_3": "feat.auto_plate_cylindrical_hole_4",
+    }
 
 
 def test_difference_within_tolerance_pairs_and_is_not_a_change(tmp_path):

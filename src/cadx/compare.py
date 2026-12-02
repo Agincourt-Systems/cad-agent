@@ -9,7 +9,8 @@ README "Comparing runs" section.
 
 from __future__ import annotations
 
-from math import isclose
+import json
+from math import inf, isclose, isfinite
 from pathlib import Path
 from typing import Any
 
@@ -168,15 +169,17 @@ def _tolerance_ratio(left: list[float], right: list[float]) -> float:
     return worst
 
 
-def _pair_distance(left: dict[str, Any], right: dict[str, Any]) -> float | None:
+def _pair_distance(
+    left: dict[str, Any], right: dict[str, Any], keys: tuple[str, ...] = _LOCATING_FACTS
+) -> float | None:
     """Distance between two located features, or ``None`` when they cannot pair.
 
     The distance is in units of the compare tolerance, so a pair is a candidate
-    exactly when every locating fact would compare as equal.
+    exactly when every fact in ``keys`` would compare as equal.
     """
 
     worst = 0.0
-    for key in _LOCATING_FACTS:
+    for key in keys:
         if key not in left and key not in right:
             continue
         old, new = _numbers(left.get(key)), _numbers(right.get(key))
@@ -243,14 +246,187 @@ def _geometric_pairs(
     return pairs
 
 
+# Locating facts other than the position: two records whose shape agrees can
+# be one feature moved (ADR 0080).
+_SHAPE_FACTS = tuple(key for key in _LOCATING_FACTS if key != "center")
+
+
+def _usable_center(feature: dict[str, Any]) -> list[float] | None:
+    """The ``center`` as a non-empty list of finite numbers, or ``None``."""
+
+    value = feature.get("center")
+    if isinstance(value, list) and value and all(_is_number(item) and isfinite(item) for item in value):
+        return value
+    return None
+
+
+def _exact_integers(vectors: list[list[float]]) -> list[list[int]]:
+    """Scale every coordinate by one common power of two to an exact integer.
+
+    Squared distances between the results are exact, so equal totals compare
+    equal and ties do not depend on rounding (ADR 0080 point 3).
+    """
+
+    ratios = [[value.as_integer_ratio() for value in vector] for vector in vectors]
+    # Every float denominator is a power of two; bit_length is its exponent + 1.
+    shift = max((denominator.bit_length() for ratio in ratios for _, denominator in ratio), default=1)
+    return [[numerator << (shift - denominator.bit_length()) for numerator, denominator in ratio] for ratio in ratios]
+
+
+def _min_cost_assignment(cost: list[list[int]]) -> list[int]:
+    """Exact minimum-cost assignment for a square matrix of integer costs.
+
+    Returns the column assigned to each row. Hungarian algorithm (shortest
+    augmenting paths with potentials): O(N^3) time, O(N^2) for the input.
+    Each step takes the lowest column index among equal slacks, so the
+    result is the same on every run.
+    """
+
+    size = len(cost)
+    # Index 0 is a virtual column holding the row being inserted; rows and
+    # columns are 1-based. Potentials stay integers: every slack is set from
+    # an integer cost before it is used. Starting each column potential at
+    # its column minimum is feasible and shortens the augmenting paths.
+    row_potential: list[float] = [0] * (size + 1)
+    column_potential: list[float] = [0] + [min(column) for column in zip(*cost, strict=True)]
+    row_of_column = [0] * (size + 1)
+    previous = [0] * (size + 1)
+    for row in range(1, size + 1):
+        row_of_column[0] = row
+        column = 0
+        slack: list[float] = [inf] * (size + 1)
+        outside = list(range(1, size + 1))
+        tree = [0]
+        while True:
+            current = row_of_column[column]
+            costs, base = cost[current - 1], row_potential[current]
+            delta, nearest = inf, 0
+            for j in outside:
+                reduced = costs[j - 1] - base - column_potential[j]
+                if reduced < slack[j]:
+                    slack[j] = reduced
+                    previous[j] = column
+                if slack[j] < delta:
+                    delta, nearest = slack[j], j
+            for j in tree:
+                row_potential[row_of_column[j]] += delta
+                column_potential[j] -= delta
+            for j in outside:
+                slack[j] -= delta
+            column = nearest
+            outside.remove(column)
+            tree.append(column)
+            if row_of_column[column] == 0:
+                break
+        while column:
+            row_of_column[column] = row_of_column[previous[column]]
+            column = previous[column]
+    assignment = [0] * size
+    for column in range(1, size + 1):
+        assignment[row_of_column[column] - 1] = column - 1
+    return assignment
+
+
+def _group_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Pass two for one (kind, source_object) group, records sorted by id.
+
+    Makes as many pairs as there are ids on both sides, using only same-id
+    pairs and same-shape pairs with usable centers, with the least total
+    squared center displacement and then the most same-id pairs (ADR 0080
+    points 1 to 4).
+    """
+
+    k = len({feature["id"] for feature in lefts} & {feature["id"] for feature in rights})
+    if not k:
+        return []
+    n, m = len(lefts), len(rights)
+    raw = [_usable_center(feature) for feature in lefts + rights]
+    scaled = iter(_exact_integers([center for center in raw if center is not None]))
+    centers: list[list[int] | None] = [None if center is None else next(scaled) for center in raw]
+    left_centers, right_centers = centers[:n], centers[n:]
+    if n == m == k and all(center is not None and len(center) == len(raw[0] or ()) for center in raw):
+        # Shifting the right centers by the mean displacement changes every
+        # complete assignment's cost by the same amount, so the optimum is
+        # unchanged, and a rigidly moved group becomes coincident, which the
+        # assignment solves without long augmenting paths. Scaled by n to
+        # stay in integers.
+        left_full = [center for center in left_centers if center is not None]
+        right_full = [center for center in right_centers if center is not None]
+        shift = [sum(column) for column in zip(*right_full, strict=True)]
+        shift = [total - sum(column) for total, column in zip(shift, zip(*left_full, strict=True), strict=True)]
+        left_centers = [[n * value + offset for value, offset in zip(c, shift, strict=True)] for c in left_full]
+        right_centers = [[n * value for value in c] for c in right_full]
+
+    shape_cache: dict[tuple[str, str], bool] = {}
+    shape_keys = [json.dumps([[key, feature[key]] for key in _SHAPE_FACTS if key in feature]) for feature in lefts + rights]
+
+    def same_shape(i: int, j: int) -> bool:
+        key = (shape_keys[i], shape_keys[n + j])
+        if key not in shape_cache:
+            shape_cache[key] = _pair_distance(lefts[i], rights[j], _SHAPE_FACTS) is not None
+        return shape_cache[key]
+
+    size = n + m - k
+    weight = size + 1  # more than the number of id mismatches in any assignment
+    real: list[list[int | None]] = []
+    for i, old in enumerate(lefts):
+        row: list[int | None] = []
+        for j, new in enumerate(rights):
+            same_id = old["id"] == new["id"]
+            a, b = left_centers[i], right_centers[j]
+            located = a is not None and b is not None and len(a) == len(b)
+            if not (same_id or (located and same_shape(i, j))):
+                row.append(None)
+                continue
+            squared = 0  # a same-id pair without usable centers (point 3)
+            if located and a is not None and b is not None:
+                squared = sum((p - q) ** 2 for p, q in zip(a, b, strict=True))
+            row.append(squared * weight + (0 if same_id else 1))
+        real.append(row)
+    # A forbidden cell costs more than any assignment without one; the id
+    # pairing plus dummies is always such an assignment.
+    forbidden = (max((cell for row in real for cell in row if cell is not None), default=0) + 1) * size + 1
+    # Dummy columns absorb the n - k unpaired left records and dummy rows the
+    # m - k unpaired right records; dummy to dummy is forbidden, so exactly k
+    # real pairs remain.
+    matrix = [[forbidden if cell is None else cell for cell in row] + [0] * (n - k) for row in real]
+    matrix += [[0] * m + [forbidden] * (n - k) for _ in range(m - k)]
+    assignment = _min_cost_assignment(matrix)
+    return [(lefts[i]["id"], rights[assignment[i]]["id"]) for i in range(n) if assignment[i] < m]
+
+
+def _displacement_pairs(
+    left: dict[str, dict[str, Any]], right: dict[str, dict[str, Any]]
+) -> list[tuple[str, str]]:
+    """Pass two (ADR 0080) over every (kind, source_object) group."""
+
+    # Group keys are compared with ``==`` (as ADR 0071 did), not hashed:
+    # values come from JSON and may be lists.
+    groups: list[tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]] = []
+
+    def members(feature: dict[str, Any], side: int) -> list[dict[str, Any]]:
+        key = (feature.get("kind"), feature.get("source_object"))
+        for group in groups:
+            if group[0] == key:
+                return group[side]
+        groups.append((key, [], []))
+        return groups[-1][side]
+
+    for feature_id in sorted(left):
+        members(left[feature_id], 1).append(left[feature_id])
+    for feature_id in sorted(right):
+        members(right[feature_id], 2).append(right[feature_id])
+    return [pair for _, lefts, rights in groups for pair in _group_displacement_pairs(lefts, rights)]
+
+
 def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Features added, removed, changed (per field), and renumbered (ADR 0071).
 
     Authored ids pair by id. Detection-numbered ids pair by geometry first, so
     a feature renumbered by an added hole is not reported as removed and
     added (``renumbered`` maps its left id to its right id); records left over
-    then pair by id, so a moved feature is ``changed``. ``changed`` is keyed by
-    the left id.
+    then pair by least displacement (ADR 0080), so a moved feature is
+    ``changed``. ``changed`` is keyed by the left id.
     """
 
     left_features, right_features = _feature_index(left), _feature_index(right)
@@ -269,17 +445,17 @@ def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, 
     # Pass one: geometry, which survives a renumbering.
     geometric = _geometric_pairs(left_detected, right_detected)
     pairs += [(left_id, right_id, True) for left_id, right_id in geometric]
-    # Pass two: a detected record that moved or resized keeps its id when
-    # the edit did not renumber its kind on its object, so the same id is
-    # the pre-ADR 0071 pairing. It is applied only to records pass one left,
-    # so it never reports more added or removed than id pairing did.
-    left_left = left_detected.keys() - {left_id for left_id, _ in geometric}
-    right_left = right_detected.keys() - {right_id for _, right_id in geometric}
+    # Pass two: what moved. It makes as many pairs per group as same-id
+    # pairing would, so it never reports more added or removed than id
+    # pairing did, and picks them by least displacement (ADR 0080).
+    paired_left = {left_id for left_id, _ in geometric}
+    paired_right = {right_id for _, right_id in geometric}
     pairs += [
-        (feature_id, feature_id, True)
-        for feature_id in left_left & right_left
-        if (left_detected[feature_id].get("kind"), left_detected[feature_id].get("source_object"))
-        == (right_detected[feature_id].get("kind"), right_detected[feature_id].get("source_object"))
+        (left_id, right_id, True)
+        for left_id, right_id in _displacement_pairs(
+            {k: v for k, v in left_detected.items() if k not in paired_left},
+            {k: v for k, v in right_detected.items() if k not in paired_right},
+        )
     ]
 
     changed: dict[str, dict[str, Any]] = {}
