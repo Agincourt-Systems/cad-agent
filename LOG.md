@@ -1075,3 +1075,123 @@ Found during this work, out of scope, not fixed (proposals):
     the solid classifier (present before ADR 0073).
 14. `cadx compare` can still mispair detected features when one edit both
     renumbers and moves them (pinned as it behaves in ADR 0071).
+
+
+## 2026-12-01 — The 14 follow-up proposals implemented (ADRs 0078–0082)
+
+The user asked for the 14 proposals at the end of the entry above (called C1
+to C14 here). Six Opus 5.5 sub-agents worked in separate worktrees, grouped
+by module so that no two edited the same source file. The coordinator
+(Claude) read every source diff, merged, probed the seams, and made three
+changes of its own.
+
+| Proposal | ADR / branch | Result |
+|---|---|---|
+| C1 | `opus/fix-missing-run-directory` | `files.RunDirectoryError` and `files.check_run_dir`, called from `cli._dispatch`. A run directory that does not exist stops `inspect`, `render`, `shots`, `evaluate`, `sweep`, `compare`, `bom`, and `publish` with `run directory not found: PATH`, exit 1, no traceback, nothing written. A directory without the file a command reads gives `run directory PATH has no NAME`. `shots` used to exit 0. |
+| C2 | `opus/fix-check-evaluator-inputs` | `stability` with `support: []` is a failed check with an error; it used to write `"margin": -Infinity`. Support points must be two finite numbers. A non-finite `min_margin`, `com_height`, `min_tip_angle_deg`, or `center_of_mass` `tolerance` is a named error. |
+| C3, C4, C5 | 0078 `opus/adr-0078-evaluation-entry-contract` | An unknown check `type` fails alone with a "did you mean" and the list of known types; the other checks still evaluate. `UnsupportedCheckType` is removed. A `parametric` check needs a non-empty `checks` list, and an `interference` `between` needs two objects. `evaluate_run` deletes an earlier `checks.json` and `report.md` before it reads anything. |
+| C6 | `opus/fix-null-spatial-lists-readers`, `opus/fix-compare-null-lists`, `claude/fix-cli-spatial-facts-error` | `SpatialFactsError` and `spatial_list` moved to `shared.py`; `shared.object_index`, the DFM rules, `bom`, `render`, and `shots` use them. `compare` raises a `ValueError` that names the file and key (exit 2, as its other input errors). |
+| C7 | 0081 `opus/adr-0081-unrecognised-placement` | A placement that is given and cannot be interpreted fails the run and names the part: an unknown type, a mapping with an unknown key (with a suggestion) or no `position`, a list or mapping on a real shape, an object without `located()`, or a `located()` that raises. An empty shape is still returned unplaced. |
+| C8 | `opus/fix-check-evaluator-inputs` | The ADR 0072 vector rule now holds for the assembly center of mass, an object-path center of mass, `region.min`/`max`, `expected`, and the bounding-box corners read by `clearance` and the `interference` fallback. `feature_checks._vector3` is removed; `check_feature_alignment` validates every vector that is present. |
+| C9 | `opus/fix-check-evaluator-inputs` | A bend row without `angle` or `inside_radius` no longer matches a clause on it. A row that states 0 still matches 0. A boolean, string, or non-finite value in a row or clause is a named error. |
+| C10 | 0079 `opus/adr-0079-dfm-countersink-surface-diameter` | `hole_to_edge` and `min_web` measure a countersunk hole at its widest countersink's `diameter_major`. The violation gains `countersinks: [{feature, countersink, diameter}]`. `min_hole_diameter` and `hole_to_bend` keep the bore. |
+| C11 | 0082 `opus/adr-0082-k-factor-bounds` | `0 <= k_factor <= 1`, from the definition of the k-factor. Above 1 the error gives the percentage and millimetre conversions. Above 0.5 the run carries a `k_factor_unusual` warning that names the DIN 6935 factor. The ADR 0075 neutral-radius rule is implied and removed. |
+| C12 | `opus/fix-cylinder-face-without-radius` | A boolean can leave a cylinder as a trimmed surface, for which build123d returns no `radius` or `axis_of_rotation`. `inspector._cylinder_of` reads the cylinder from the OCCT adaptor at all three read sites. A slot cut with a box and two cylinders gives the same record as a `SlotOverall` cut. |
+| C13 | `opus/fix-bore-end-probe-cost` | `inspector._end_topology` answers "is this bore end open" from the face across the end circle and leaves the solid classifier for the cases the faces do not decide. A 10 x 10 plate: counterbored 0.733 s to 0.125 s, countersunk 0.434 s to 0.099 s, plain unchanged. 3,953 detection records over 113 calls are bit-identical before and after, and both methods agree on all 2,789 bore ends. |
+| C14 | 0080 `opus/adr-0080-compare-renumber-and-move`, `claude/adr-0080-assignment-size-limit` | Pass two of feature pairing makes as many pairs per (`kind`, `source_object`) group as id pairing would, and chooses them by least total squared center displacement (an exact assignment, pure Python). A hole added first with the others moved now reports the added hole as added. |
+
+Coordinator changes after review, each red-green on its own branch:
+
+- `claude/fix-cli-spatial-facts-error`: the seam between C6 and C1. The
+  readers raised `SpatialFactsError` and `cli.main` named only the file-input
+  errors, so `bom`, `render`, and `shots` printed a traceback before their
+  JSON error. The class is now a named input error (8 tests, all red first).
+- `claude/adr-0080-assignment-size-limit`: the assignment is cubic. Measured
+  on the merge: 1.5 s at 400 features, 24.6 s at 1,024, 196 s at 2,025, where
+  the id pass it replaced was linear. A group whose problem would exceed
+  `compare.ASSIGNMENT_SIZE_LIMIT = 500` rows pairs by id, the ADR 0071 rule.
+  Recorded as an addendum to ADR 0080.
+- `claude/fix-shared-finite-number`: two agents could not edit `shared.py`,
+  so the same finite-number check existed in `mass_checks` and
+  `object_checks`. Both now call `shared.require_finite`.
+
+End-to-end probe on real runs (a countersunk plate where a parameter adds a
+hole and moves the others by 5 mm, and a bracket at k-factor 0.8):
+`compare` lists the added bore and its countersink as added and the three
+moved pairs as `changed` and `renumbered`; `hole_to_edge` reports 1.0 mm at
+the countersink where the bore alone reads 3 mm; `diagnostics.json` carries
+`k_factor_unusual`.
+
+Behavior changes a user of earlier versions will notice:
+
+- A `parametric` check with no sub-checks is invalid, also when
+  `fail_on_range_violation` is true. A sweep that only asserts "every set
+  builds and stays in range" must state one sub-check.
+- A check of unknown `type` is a failed check, not an aborted evaluation.
+  `cadx.evaluate.UnsupportedCheckType` no longer exists. `cadx sweep` fails an
+  entry of unknown type instead of skipping it.
+- `cadx evaluate` removes `checks.json` and `report.md` when it starts.
+- A missing run directory is exit 1 for every command. It is checked before
+  option values, so it wins over a bad `shots --views` (which alone is still
+  exit 2).
+- A design that passed `placement={"pos": [...]}`, `placement=5`, or a list
+  placement on a build123d shape used to run with the part at the origin. It
+  now fails the run.
+- A negative `k_factor` is rejected even when the neutral radius is
+  positive, and `k_factor > 1` is rejected.
+- `hole_to_edge` and `min_web` can report new violations on countersunk
+  parts.
+- `cadx compare` can report different `changed` and `renumbered` records
+  when features both moved and renumbered.
+
+Gate on the final merge: `1537 passed in 513.78s` (extended suite, on
+merge `ff25034`, the last commit that changes source); fast suite
+`1046 passed, 24 skipped, 358 deselected in 63.85s` blocked and
+`1046 passed, 491 deselected in 67.18s` unblocked; `ruff check src tests` and
+`python3 -m mypy` (29 source files) clean. The merge of the first four
+agents alone was `1447 passed in 568.71s`.
+
+Found during this work, out of scope, not fixed (proposals):
+
+1. A blind hole with a ball end, or a point sharper than 90 degrees
+   included, is detected with `through: true`: the end probes sit 1e-3 mm
+   inside the wall, and the bottom surface has not left the wall by that
+   much. Present before this work (checked on the pre-C13 code).
+2. `min_web` pairs a counterbore's narrow bore with its own wide bore
+   (coaxial, same object) and reports a web of 0.
+3. `hole_to_bend` measures a countersunk hole by its bore, as `hole_to_edge`
+   did before ADR 0079.
+4. Requirement validation (ADR 0060) accepts YAML `.inf` and `.nan` as
+   numbers, and `files.write_json` writes them. `mass_checks` now rejects
+   them; `check_scalar_target`, `check_clearance`, `check_interference`, and
+   the three feature checks can still put a non-finite number in
+   `checks.json`. Rejecting them in the validator, and writing with
+   `allow_nan=False`, would close every case.
+5. An entry of `spatial.json` `objects` or `features` that is not a mapping,
+   or an object without `label`, still raises `AttributeError` or `KeyError`
+   in `bom`, the renderer, the DFM rules, and `shared.object_index`.
+6. An `interference` check without `between`, on a run with fewer than two
+   objects, passes while measuring nothing.
+7. A `spatial.json` that is not valid JSON gives a traceback in
+   `cadx evaluate`.
+8. `evaluate._check_parametric` writes `sweeps/<id>/params.yaml` before
+   `run_design` finds `source_snapshot.py` missing.
+9. A dict publication's placement `orientation` is recorded in
+   `spatial.json`, but its bounding box is only translated.
+10. `placement._location_from`'s "cannot interpret" error and the synthetic
+    mate "need 3-sequence frames" error can no longer be reached.
+11. `placement.placed_object` relies on build123d 0.10's `is_null` being a
+    property.
+12. `compare` pass one (ADR 0071) is O(n·m) in pure Python: 3.5 to 5 s for
+    500 features, and it is now most of the command's time. An index by
+    rounded center would remove that and, with a faster solver, the
+    `ASSIGNMENT_SIZE_LIMIT`.
+13. `compare._tolerance_ratio` treats a NaN locating fact as agreeing with
+    anything.
+14. `compare._check_statuses` raises `TypeError` on `"checks": null` in
+    `checks.json`.
+15. `inspector._slot_features` does not detect a slot whose length runs off
+    the X, Y, and Z axes (a `SlotOverall` plate turned 35 degrees about Z).
+16. `inspector._countersink_target` loops over every countersink and bore
+    pair: 0.06 s of the remaining 0.1 s on a plate of 100 countersunk holes.
+

@@ -46,6 +46,8 @@ that was never checked.
 4. **Unknown types still raise.** A `type` missing from the table (including
    the unimplemented `symmetry` and `visual`) skips validation and reaches
    `_dispatch_check`, which raises `UnsupportedCheckType` (ADR 0020).
+   *Superseded by ADR 0078: an unknown type is an invalid entry that fails
+   alone, and `UnsupportedCheckType` no longer exists.*
 5. **Parametric sub-checks.** A `parametric` check validates every sub-check
    with the same table before it deletes the old sweep directory or runs any
    set. An invalid sub-check fails the parametric check alone, with an error

@@ -76,6 +76,9 @@ bad params file a named error. The requirements file itself has neither.
    writes `checks.json` or `report.md`; `sweep_run` raises before any sweep
    directory is touched. A `checks.json` left by an earlier evaluation of the
    same run directory stays as it was.
+   *Superseded in part by ADR 0078: `evaluate_run` deletes an earlier
+   `checks.json` and `report.md` first, so a failed evaluation leaves no
+   result that reads as current.*
 7. **CLI.** The `evaluate` and `sweep` handlers in `cli._dispatch` catch
    `RequirementsFileError` and print `{"status": "error", "message": ...}`,
    exit 1, with no traceback (the ADR 0061 convention).

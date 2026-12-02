@@ -112,6 +112,8 @@ constructions of a cross-section whose inside arc has radius `R`, outside arc
      bend region whose end precedes its start. ADR 0064 rejected every such
      input through the inside-fibre rule, so no input it accepted is now
      rejected.
+     *Replaced by ADR 0082: `0 <= k_factor <= 1`, which implies this rule
+     when `inside_radius >= 0`.*
 7. **Backstop.** A kernel exception or `is_valid` False still raises the ADR
    0064 `ValueError`. In addition, a cross-section whose area is smaller than
    the sum of its pieces by more than one part in 10^6 raises the same error:

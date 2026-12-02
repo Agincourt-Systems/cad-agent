@@ -202,6 +202,36 @@ CLI is the agent-facing interface. Those tests exercise:
 - Evaluator layout (ADR 0076, `tests/test_module_layout.py`): each evaluator
   module imports alone in a fresh interpreter, and the public names of
   `cadx.evaluate` evaluate a run.
+- Run directory and evaluation entry (ADR 0078,
+  `tests/test_missing_run_directory.py`,
+  `tests/test_evaluation_entry_contract.py`,
+  `tests/test_cli_spatial_list_errors.py`): a missing run directory or
+  artifact is a named error for every subcommand, with nothing written; an
+  unknown check type fails alone; a `parametric` check without sub-checks is
+  invalid; a failed evaluation leaves no earlier `checks.json`; a malformed
+  list in `spatial.json` gives no traceback from `bom`, `render`, or `shots`.
+- Check inputs (`tests/test_mass_check_finite_records.py`,
+  `tests/test_check_vector_inputs.py`, `tests/test_bend_check_clauses.py`,
+  `tests/test_spatial_list_readers.py`): every record parses as strict JSON;
+  a vector that is not three finite numbers is named; a bend row without a
+  value does not match a clause on it.
+- DFM countersinks (ADR 0079, `tests/test_dfm_countersink.py`): `hole_to_edge`
+  and `min_web` measure a countersunk hole at its surface diameter, in both
+  frames and through a real detection; plain holes keep their records.
+- Compare pairing (ADR 0080, `tests/test_compare_displacement_pairing.py`,
+  `tests/test_compare_malformed_spatial.py`): the pairing equals the
+  exhaustive least-displacement optimum on 60 random groups; a rigid move, a
+  widened plate, and a tie keep the id pairing; a group over the size limit
+  pairs by id.
+- Placement and k-factor (ADRs 0081 and 0082,
+  `tests/test_placement_interpretation.py`, `tests/test_k_factor_bounds.py`):
+  each uninterpretable placement fails the run and names the part; the
+  k-factor bounds and the advisory warning reach `diagnostics.json`.
+- Detection (`tests/test_cylinder_face_without_radius.py`,
+  `tests/test_bore_end_topology.py`): a slot cut by a box and two cylinders
+  equals the `SlotOverall` record; `through`, `depth`, and `countersink_of`
+  are pinned for six bore types in two poses, and the face test agrees with
+  the probes on every end.
 
 Known gaps:
 
@@ -227,7 +257,12 @@ Known gaps:
   rasterizer is available headless (the real SVG projections exist as standalone
   artifacts). A dimensioned per-part drawing is future work.
 - The `symmetry` and `visual` requirement check types remain unimplemented (ADR
-  0020); they are documented as such and raise a clear `ValueError`.
+  0020); such a check fails with "specified but not implemented" (ADR 0078).
+- `cadx compare` pairs a group of more than 500 leftover detected features by
+  id (ADR 0080 addendum), so the renumber-and-move case is still misread
+  there.
+- A blind hole with a ball end or a point sharper than 90 degrees is detected
+  as `through` (LOG 2026-12-01).
 
 The remaining gaps are acceptable at the end of ADR 0020 — which closes the
 sheet-metal/SendCutSend deficiencies D1-D9 (DXF flat export, assembly placement

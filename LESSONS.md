@@ -115,3 +115,9 @@
   inside and outside arc pair, found only the outside arc, and reported two
   sharp bends as a slot. The sheet-metal tests all passed; the defect was in
   the inspector.
+
+- 2026-12-01: A cost measured at one size hides the growth rate. The new
+  compare pairing was reported as "0.6 to 3 s for 500 features"; it is cubic,
+  and 2,025 features took 196 s where the rule it replaced was linear. Ask
+  for the time at two sizes a factor of four apart, and give any algorithm
+  worse than quadratic a size limit with a fallback.
