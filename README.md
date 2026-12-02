@@ -363,7 +363,12 @@ error at its first evaluation (exit 1, with a traceback on stderr).
 - `bend` — sheet-metal bend count/angle/radius/direction from `bends.json`.
   Without `object` the clauses span every sheet-metal part in the run; with
   `object: obj.<label>` they judge only that part's bends. An `object` that is
-  not a published part fails the check with an `error`.
+  not a published part fails the check with an `error`. An `angle` or
+  `inside_radius` clause matches only a row that states that value (a row
+  with `inside_radius: 0` matches `inside_radius: 0`; a row without one does
+  not). A row value the clause reads that is not a finite number, or a
+  non-finite clause or `tolerance`, fails the check with an `error` naming the
+  row or field.
 - `manufacturability` — laser/sheet DFM rules (min hole diameter, slot width,
   web, hole-to-edge, bend radius, hole-to-bend, min flange) parameterized by
   thickness. Each rule's limit is an absolute `min` (mm) or `factor * thickness`.

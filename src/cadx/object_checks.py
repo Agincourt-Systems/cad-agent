@@ -7,7 +7,8 @@ returns one check record; a bad reference fails that check alone (ADR 0021).
 
 from __future__ import annotations
 
-from math import sqrt
+from math import isfinite, sqrt
+from numbers import Real
 from pathlib import Path
 from typing import Any, cast
 
@@ -424,6 +425,40 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
     return result
 
 
+def _finite(value: Any, name: str) -> float:
+    """Return ``value`` as a float, or raise ``ValueError`` naming ``name``.
+
+    Rejects booleans (``float(True)`` is 1), strings, and non-finite numbers,
+    which would match a bend by coincidence or put NaN into ``checks.json``.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
+    if not isfinite(value):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
+    return float(value)
+
+
+def _bend_clause_matches(bends: list[tuple[int, dict[str, Any]]], key: str, wanted: float, tolerance: float) -> bool:
+    """Whether some bend row states ``key`` within ``tolerance`` of ``wanted``.
+
+    ``bends`` pairs each row with its index in ``bends.json``. A row without
+    the value (missing or null) never matches: reading it as 0 made ``angle:
+    0`` match every such row. A row that states 0 does match, since a sharp
+    bend has ``inside_radius`` 0 (ADR 0075). Raises ``ValueError`` naming the
+    row for a value that is not a finite number.
+    """
+
+    matched = False
+    for index, bend in bends:
+        value = bend.get(key)
+        if value is None:
+            continue
+        if abs(_finite(value, f"bends.json row {index} {key}") - wanted) <= tolerance:
+            matched = True
+    return matched
+
+
 def check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | None = None) -> dict[str, Any]:
     """Assert sheet-metal bends from ``bends.json`` (ADR 0016).
 
@@ -464,19 +499,20 @@ def check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | N
             "observed": {"count": 0, "bends": []},
         }
 
-    bends = table.get("bends", [])
+    # A non-finite clause would be echoed into ``expected`` as Infinity/NaN.
+    numeric = {key: _finite(check[key], f"bend {key}") for key in ("count", "angle", "inside_radius") if key in check}
+    tolerance = _finite(check.get("tolerance", 0), "bend tolerance")
+    indexed = list(enumerate(table.get("bends", [])))
     if label is not None:
-        bends = [bend for bend in bends if bend.get("label") == label]
-    tolerance = float(check.get("tolerance", 0))
+        indexed = [(index, bend) for index, bend in indexed if bend.get("label") == label]
+    bends = [bend for _, bend in indexed]
     passed = True
     if "count" in check:
-        passed = passed and len(bends) == check["count"]
-    if "angle" in check:
-        passed = passed and any(abs(float(bend.get("angle", 0)) - float(check["angle"])) <= tolerance for bend in bends)
-    if "inside_radius" in check:
-        passed = passed and any(
-            abs(float(bend.get("inside_radius", 0)) - float(check["inside_radius"])) <= tolerance for bend in bends
-        )
+        passed = passed and len(bends) == numeric["count"]
+    for key in ("angle", "inside_radius"):
+        # Every row is judged, so a malformed row fails even after a match.
+        if key in check and not _bend_clause_matches(indexed, key, numeric[key], tolerance):
+            passed = False
     if "direction" in check:
         passed = passed and any(bend.get("direction") == check["direction"] for bend in bends)
 
