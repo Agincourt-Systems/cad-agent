@@ -18,13 +18,13 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0082 are implemented and
+  requirement check types listed below. ADRs 0001–0085 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: a check of type `symmetry` or `visual` fails as
-  "specified but not implemented". A blind hole with a ball end or a point
-  sharper than 90 degrees is detected as `through`. Proposals are in
-  `LOG.md`.
+  "specified but not implemented". Dict geometry cannot be rotated (ADR
+  0085). `min_web` reports a false web between equal coaxial bores in two
+  walls. Proposals are in `LOG.md`.
 
 ## Development
 
@@ -39,16 +39,16 @@ stable.
   test `@pytest.mark.kernel` (or the file with `pytestmark`) when it does.
 - Each logical unit of work is gated by three checks, all of which must
   pass: the fast suite, `ruff check src tests`, and `python3 -m mypy`.
-- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 1,046
-  tests, 64 s on fjord.
+- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 1,767
+  tests, 65 s on fjord.
   `--block-kernel` makes build123d and OCP unimportable in the test process
   and every subprocess it spawns, so an unmarked kernel test fails instead of
   passing or skipping. Kernel-marked files that cannot import show as skips.
-  Without the flag the same tests take about as long (67 s against 64 s on
+  Without the flag the same tests take about as long (69 s against 65 s on
   fjord), because a run of plain dict geometry does not import build123d
   (ADR 0077); keep the flag in the gate because it proves the marking.
 - Extended suite (gate before merge, and before a commit that changes kernel
-  behavior): `python3 -m pytest`. 1,537 tests (1,046 fast + 491 `kernel`),
+  behavior): `python3 -m pytest`. 2,337 tests (1,767 fast + 570 `kernel`),
   8.5 minutes on an otherwise idle fjord.
 - Lint: `ruff check src tests` (clean). Defect rules only (pyflakes, bugbear,
   and the pycodestyle import/statement/syntax/escape classes); no formatter

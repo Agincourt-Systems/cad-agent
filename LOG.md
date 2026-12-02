@@ -1195,3 +1195,150 @@ Found during this work, out of scope, not fixed (proposals):
 16. `inspector._countersink_target` loops over every countersink and bore
     pair: 0.06 s of the remaining 0.1 s on a plate of 100 countersunk holes.
 
+
+## 2026-12-02 — The 16 follow-up findings implemented (ADRs 0083–0085)
+
+The user asked for the 16 findings at the end of the entry above (called D1
+to D16 here). Six Opus 5.5 sub-agents worked in separate worktrees, grouped
+by module. The coordinator (Claude) read every source diff, merged, probed
+the seams, and made five changes of its own.
+
+| Finding | ADR / branch | Result |
+|---|---|---|
+| D1 | `opus/fix-blind-hole-shaped-bottom` | A blind hole with a ball end, a point sharper than 90 degrees, or a filleted floor is detected with `through: false`. `inspector._end_closure` closes an end when the face across the end circle is a cone, sphere, or torus about the hole's axis that lies beyond the end and within the bore radius. It runs only on ends the probes call open. `depth` is the cylinder length. |
+| D2 | `opus/fix-min-web-coaxial-holes` | `min_web` no longer pairs two steps of one hole (same object, diameters more than 0.05 mm apart, axis lines within 0.05 mm), so a counterbored hole is not a web of 0. Overlapping holes on separate axes still violate. |
+| D3 | 0083 `opus/adr-0083-hole-to-bend-surface-diameter` | `hole_to_bend` measures a countersunk hole at its countersink rim, like `hole_to_edge` and `min_web`. ADR 0079 decision 7 is superseded. |
+| D4 | 0084 `opus/adr-0084-finite-numbers-in-artifacts`, `claude/adr-0084-check-record-overflow` | Every JSON artifact and stdout payload is strict JSON. The validator rejects `.inf` and `.nan` at every number of a check; `load_params` rejects them; `files.write_json` and `cli._print` refuse them, naming the value's JSON path; `files.read_json` rejects them with the command that rewrites the file. |
+| D5 | `opus/fix-spatial-list-entries`, `claude/fix-spatial-list-no-cache` | `shared.spatial_list` checks each entry: a non-mapping entry, or an object without a string `label`, is a `SpatialFactsError` naming the list and index, at every reader. |
+| D6 | `opus/fix-interference-vacuous-pass` | An `interference` check without `between` on a run with fewer than two objects fails with "no pair to measure". |
+| D7 | `opus/fix-corrupt-artifact-json` | `files.ArtifactFileError`: a JSON artifact that is not UTF-8, empty, unparsable, or not an object is a named error, exit 1, no traceback (`compare` keeps exit 2). |
+| D8 | `opus/fix-parametric-snapshot-preflight` | A `parametric` check on a run without `source_snapshot.py` fails before it creates or deletes anything under the run directory. |
+| D9 | 0085 `opus/adr-0085-dict-geometry-orientation` | A rotation on dict geometry is a named error; it used to be recorded and not applied. A synthetic mate whose frames or parent carry a rotation is a `mate_failed` warning. Rotation was not applied instead, because a dict's center of mass is not moved even by a translation today, so it could not be rotated without changing unrotated runs. |
+| D10 | `opus/fix-placement-dead-errors-and-is-null` | The two "unreachable" mate-frame errors were reachable through a hand-built `publish(mate={...})` spec with a `None` frame. They are now one check in `_mate_frames`. |
+| D11 | same | `placed_object` calls `is_null` when it is a method. |
+| D12 | `opus/fix-compare-pairing-cost` | Pass one looks candidates up in a hash grid: 0.17 s at 2,000 features, from 60 to 85 s. Pass two is a sparse exact assignment with k-d tree pricing; `ASSIGNMENT_SIZE_LIMIT` rises from 500 to 2,500. A 400-case corpus is byte-identical. |
+| D13 | `opus/fix-compare-nan-and-null-checks`, `claude/fix-compare-nonfinite-after-adr-0084` | A NaN in either run's files stops `compare` at the read (ADR 0084), so it can no longer pair with anything. |
+| D14 | `opus/fix-compare-nan-and-null-checks` | A malformed `checks.json` (`"checks": null`, a duplicate id) is a `ValueError` naming the file and key, exit 2. |
+| D15 | `opus/fix-slot-off-axis` | An obround slot is detected in any pose, with `axis` the unit elongation direction. Both pairing passes require concave ends that bulge apart, which removes three phantom slots (ends of two different slots, a hole split by a slit, two rounded plate corners). |
+| D16 | `opus/fix-countersink-target-cost` | Countersinks find their bore through a grid index: a 20 x 20 countersunk plate goes from 0.635 s to 0.32 s, and growth from 100 to 400 holes from 6.3x to 4.0x. |
+
+Coordinator changes after review, each red-green on its own branch:
+
+- `claude/fix-dfm-off-axis-slot-extent`: the seam between D15 and the DFM
+  rules. `dfm._half_extent_along` took `length / 2` along the dominant axis
+  of a slot and `width / 2` along the others, so a slot at 45 degrees whose
+  end is 1.5 mm from an edge read as 10 mm clear and passed `hole_to_edge`.
+  The reach along a coordinate axis is `(length - width) / 2 * |u| +
+  width / 2`. Slots along X, Y, or Z keep their exact values.
+- `claude/fix-compare-nonfinite-after-adr-0084`: the seam between D13 and
+  D4. One agent taught `compare` to handle NaN (string spelling, a
+  never-equal rule, pairing guards); the other made `read_json` reject NaN in
+  every artifact. On the merge 28 compare tests failed and the handling was
+  unreachable. It is removed, and the tests assert the read error. An
+  integer check id, which the first agent had made an error although
+  `cadx evaluate` writes one for YAML `id: 7`, is read as its decimal
+  string.
+- `claude/adr-0084-check-record-overflow`: the gap ADR 0084's agent reported
+  and could not close in its files. Finite inputs can overflow inside a
+  check; the strict writer then refused the whole `checks.json`.
+  `evaluate._evaluate_check` now fails that check alone.
+- `claude/fix-spatial-list-no-cache`: the entry check of D5 came with a
+  module-level cache of validated lists, keyed by identity and length, to
+  meet the 5 % cost bound of the brief. It missed an entry replaced in place
+  and kept loaded lists alive. Removed: an evaluation of 2,000 features and
+  50 checks takes about 35 ms without it.
+
+The new assignment solver was checked independently of its author: 5,560
+random groups (grids with ties, scatter, jitter, additions, removals,
+resizes, missing centers; 1 to 400 records) were paired by the code before
+and after, with no difference. Whole `compare_runs` on the merge: 0.33 s at
+484 features and 2.9 s at 2,025 for a widened plate, where pass two alone
+took 196 s; 8,100 features pair by id in 1.1 s.
+
+Behavior changes a user of earlier versions will notice:
+
+- A blind hole with a shaped bottom is `through: false`. So is a bore that
+  ends in a taper narrowing to a smaller exit, as a counterbore's wide bore
+  already was; the taper's `conical_hole` shows the smaller opening.
+- Slots that run diagonally appear in `spatial.json`, and `hole_to_edge`
+  judges them. A part whose rounded corners or split holes were reported as
+  slots loses those records.
+- A design that publishes a non-finite number (a NaN feature diameter, an
+  infinite density) fails its run. A params or requirements file with
+  `.inf` or `.nan` is rejected. An artifact written by an older cadx that
+  holds `NaN` is rejected when read; `cadx inspect` rewrites `spatial.json`.
+- `cadx shots` on a corrupt `diagnostics.json` exits 1; it used to exit 2.
+- Dict geometry placed with a rotation fails the run.
+- An `interference` check on a one-object run fails.
+- `cadx compare` rejects a `checks.json` with a duplicate check id.
+- `hole_to_bend` can report new violations on countersunk sheet parts, and
+  `min_web` no longer fails every counterbored hole.
+
+Gate on the final merge: `2337 passed in 497.04s` (extended suite, on
+merge `796163d`, the last commit that changes source); fast suite
+`1767 passed, 26 skipped, 372 deselected in 64.84s` blocked and
+`1767 passed, 570 deselected in 68.72s` unblocked; `ruff check src tests` and
+`python3 -m mypy` (29 source files) clean. The merge of the first five
+agents alone was `1993 passed in 512.15s`.
+
+Found during this work, out of scope, not fixed (proposals). Each round has
+produced about as many findings as it closed (19, 16, 14, 16, now 23), and
+they are increasingly edge cases; the first four below are the ones that can
+give a wrong answer on an ordinary part.
+
+1. `min_web` pairs equal coaxial bores in two walls (a clevis, a U channel
+   with matching holes) although no web lies between them, and it measures
+   the 3D distance between centers, so a counterbore's wide bore reports a
+   web that is too large.
+2. A dict publication's `center_of_mass` is not moved by a translation, so
+   the assembly center of mass can sit outside the placed bounding box. This
+   is the precondition for rotating dict geometry (ADR 0085).
+3. A mapping mate frame with an `orientation` on a real shape is applied as
+   a translation only, while `spatial.json` records the orientation.
+4. `cadx evaluate` accepts duplicate check ids; `cadx compare` then rejects
+   the `checks.json`. Requirement validation should require a unique id.
+5. `parametric.joint_limit_violations` catches every exception and returns
+   no violations, so a set `diagnostics.json` that is corrupt (not merely
+   absent, which is the documented case) reads as "in range".
+6. `hole_to_edge` measures against the object's world bounding box, which
+   means nothing for a part rotated in the assembly (holes and slots alike),
+   and `min_web` uses `width / 2` for a slot in every direction.
+7. `hole_to_bend` ignores `frame` (known since ADR 0033).
+8. A counterbore whose two steps both violate `hole_to_edge` gives two
+   violations; there is no grouping by hole.
+9. An `interference` `between` that names one object twice measures it
+   against itself.
+10. The DFM rules index `feature["id"]` when they record a violation, so a
+    feature without an id gives a bare `KeyError` message.
+11. An object whose `bbox` is missing or not a mapping raises `TypeError` in
+    the renderer.
+12. A `parametric` set whose `params` entry is not a mapping fails only
+    after the sweep directory has been cleared.
+13. `publish(mate=...)` accepts any mapping; a spec without `anchor` gives
+    `mate_failed` with the message `'anchor'`.
+14. The `or [0.0, 0.0, 0.0]` fallbacks in `placement._mate_frame_export` can
+    no longer take effect.
+15. `publish`, `publish_feature`, and `publish_part_meta` do not check
+    finiteness at the design line; the run fails at the write, with a JSON
+    path instead of the line.
+16. A closing face that is a B-spline or a general surface of revolution is
+    not recognised by `inspector._end_closure`, and a face across the end
+    circle that is split into faces of different types falls back to the
+    probes.
+17. Duplicate object or feature ids in `spatial.json` resolve silently in
+    `compare` (the last one wins).
+18. An integer above about 1.8e308 in a locating fact raises `OverflowError`
+    in `compare`, and a scalar metric delta can overflow to infinity.
+19. `compare` pass two still grows faster than linearly on a widened plate
+    (24 s at 8,000 features with the limit lifted), hence the limit of 2,500.
+20. `compare.py` is 1,300 lines, about 600 of them the two assignment
+    solvers and the k-d tree; they could move to a module of their own as a
+    pure move.
+21. `read_json` and `write_json` each walk the document once more: 38 ms
+    against 11 ms to read a 1.4 MB `spatial.json`.
+22. For groups under about 60 features the sparse solver is about 2.5 times
+    slower than the dense one it precedes (0.8 ms against 0.3 ms per group),
+    because a tie runs both.
+23. Detected slot `length` can differ from the drawn length in the 12th
+    digit (29.999999999994856 for 30).
+

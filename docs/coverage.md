@@ -232,6 +232,44 @@ CLI is the agent-facing interface. Those tests exercise:
   equals the `SlotOverall` record; `through`, `depth`, and `countersink_of`
   are pinned for six bore types in two poses, and the face test agrees with
   the probes on every end.
+- Strict JSON (ADR 0084, `tests/test_finite_artifacts.py`,
+  `tests/test_finite_run_artifacts.py`, `tests/test_corrupt_artifact_json.py`,
+  `tests/test_check_record_overflow.py`): every number position of every
+  check type, generated from the schema table, rejects `.inf` and `.nan`;
+  stdout and every written file parse with a parser that refuses `NaN`; a
+  corrupt or non-finite artifact is a named error; a check whose result
+  overflows fails alone.
+- Malformed `spatial.json` entries and vacuous checks
+  (`tests/test_spatial_list_entries.py`,
+  `tests/test_interference_needs_a_pair.py`,
+  `tests/test_parametric_snapshot_preflight.py`): each reader names the bad
+  entry; an entry replaced after a first read is still checked; an
+  `interference` check with no pair fails; a sweep that cannot run leaves
+  the run directory as it was.
+- DFM hole rules (ADR 0083, `tests/test_dfm_stepped_holes.py`,
+  `tests/test_dfm_hole_to_bend_countersink.py`,
+  `tests/test_dfm_off_axis_slot.py`): a counterbore is not a web; overlapping
+  holes still are; `hole_to_bend` uses the countersink rim through a real
+  bracket; a diagonal slot is measured at its true reach, through a real
+  detection, and slots along an axis keep exact values.
+- Placement of dict geometry (ADR 0085,
+  `tests/test_dict_geometry_orientation.py`, `tests/test_mate_none_frame.py`,
+  `tests/test_placement_is_null.py`): every rotated form is a named error or
+  a `mate_failed` warning; five zero-orientation runs equal literals of the
+  records before the change.
+- Hole ends and slots (`tests/test_shaped_hole_bottom.py`,
+  `tests/test_off_axis_slot_detection.py`, `tests/test_slot_pairing.py`,
+  `tests/test_countersink_target_index.py`): 18 bottom and mouth shapes in
+  two poses; slots rotated about the normal and compound; no pairing across
+  two slots, a split hole, or rounded corners; the countersink index equals
+  the pairwise search.
+- Compare cost and inputs (`tests/test_compare_pass_one_index.py`,
+  `tests/test_compare_sparse_assignment.py`,
+  `tests/test_compare_malformed_checks.py`,
+  `tests/test_compare_nonfinite.py`): the indexed candidate search equals the
+  brute-force search on 255 cases; the sparse solver equals the dense one
+  and an exhaustive search; a non-finite value in either run's files stops
+  the command naming the file and path.
 
 Known gaps:
 
@@ -258,11 +296,12 @@ Known gaps:
   artifacts). A dimensioned per-part drawing is future work.
 - The `symmetry` and `visual` requirement check types remain unimplemented (ADR
   0020); such a check fails with "specified but not implemented" (ADR 0078).
-- `cadx compare` pairs a group of more than 500 leftover detected features by
-  id (ADR 0080 addendum), so the renumber-and-move case is still misread
+- `cadx compare` pairs a group of more than 2,500 leftover detected features
+  by id (ADR 0080 addenda), so the renumber-and-move case is still misread
   there.
-- A blind hole with a ball end or a point sharper than 90 degrees is detected
-  as `through` (LOG 2026-12-01).
+- Dict geometry is translated only; a rotation is an error (ADR 0085).
+- A hole whose closing face is a B-spline or a general surface of revolution
+  is judged by the end probes alone (LOG 2026-12-02).
 
 The remaining gaps are acceptable at the end of ADR 0020 — which closes the
 sheet-metal/SendCutSend deficiencies D1-D9 (DXF flat export, assembly placement

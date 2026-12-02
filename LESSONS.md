@@ -121,3 +121,18 @@
   and 2,025 features took 196 s where the rule it replaced was linear. Ask
   for the time at two sizes a factor of four apart, and give any algorithm
   worse than quadratic a size limit with a fallback.
+
+- 2026-12-02: Two agents fixed one defect at different layers and the merge
+  broke. One taught `compare` to handle NaN; the other made the JSON reader
+  reject NaN everywhere, which left the first one's code unreachable and 28
+  of its tests failing. When a finding can be fixed at a boundary or at each
+  consumer, decide which before splitting the work, and give both findings
+  to one owner.
+
+- 2026-12-02: A cost bound in a brief can buy the wrong design. Asked to
+  keep a validation under 5 % of an evaluation, an agent added a hidden
+  cache keyed by object identity, which missed an in-place change. The
+  uncached check cost 4 ms. State a bound in absolute time when the base is
+  small, and say that a simpler design that misses the bound should be
+  reported, not worked around.
+
