@@ -39,7 +39,8 @@ Suggested ADR order mirrors the priority list in §1.
 
 ## D1 — No DXF / flat-pattern export *(Critical)*
 
-**Evidence.** `src/cadx/runner.py`, `_export_build123d_object()` imports and uses only
+**Evidence.** `export_build123d_object()` (in `src/cadx/runner.py` when this was written;
+`src/cadx/exports.py` since ADR 0067) imports and uses only
 3D exporters:
 ```python
 from build123d import export_gltf, export_step, export_stl   # ~line 119
@@ -62,7 +63,7 @@ target vendor. `build123d 0.11` already ships `ExportDXF` and `ExportSVG`.
    `publish_flat(label, profile, *, layer="cut", thickness_mm=None, **meta)` where
    `profile` is a `build123d` `Sketch`/`Face`/planar `Compound` (the cut outline +
    interior cutouts).
-2. Add `publish_flat`-aware export in `runner.py`: for each flat publication, write
+2. Add `publish_flat`-aware export (now `exports.export_flats`): for each flat publication, write
    `<label>.dxf` to the run dir using `ExportDXF` and append an
    `{"label","format":"dxf","path","layer","thickness_mm"}` record to
    `diagnostics["exports"]`.
@@ -176,7 +177,7 @@ on material + area + cut length) and fastener counts.
 
 ## D5 — Inspector omits center-of-mass / inertia *(Medium)*
 
-**Evidence.** `runner.py:_normalize_published()` populates
+**Evidence.** `normalize_published()` (now in `src/cadx/normalize.py`, ADR 0067) populates
 `mass_properties = {"volume", "area"}` only — no `center_of_mass`, despite the spec
 (`docs/agentic-cad-harness-spec.md`) showing `center_of_mass` and inertia.
 

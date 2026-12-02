@@ -64,7 +64,7 @@ most worth an upstream third round; D-030 is intentionally ours
      warning — an assembly with colliding geometry evaluates clean.
   2. **Crashes:** assembly export/render and section render raise
      `anytree TreeError: Cannot add non-node object [Face]` from
-     `Compound(children=pieces)` (`renderer.py:639`), failing
+     `Compound(children=pieces)` (`renderer._plane_section`), failing
      `cadx render` on multi-part runs (7 render/material tests).
 - **Minimal repro:**
   ```
@@ -297,8 +297,8 @@ most worth an upstream third round; D-030 is intentionally ours
   for URDF `<joint><axis>` and `<origin>`).
 - **Expected:** Mate record exposes the frames the pose math already uses.
 - **Actual:** `objects[].mate` keeps only `to/kind/angle/angle_range`; the
-  anchor/target `Location`s are dropped in `_normalize_published`
-  (runner.py ~400). Only the posed child placement is recorded, which
+  anchor/target `Location`s are dropped in `normalize_published`
+  (`src/cadx/normalize.py` since ADR 0067). Only the posed child placement is recorded, which
   conflates joint origin with the current pose. The root part carries no
   placement record at all.
 - **Minimal repro:** `probes/exports/probe_6*`
