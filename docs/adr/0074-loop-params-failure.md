@@ -108,3 +108,33 @@ error (exit 1, no run directory). That stays.
   the summary and no traceback.
 - Failure: a loop that converged before reports differently, or a
   first-iteration input error stops being a CLI error.
+
+## After Action Report
+
+- **Agent repairs a broken params file.** `test_agent_repairs_a_params_file_it_broke`
+  (deleted and corrupted): the agent saw `CADX_RUN_STATUS=error`,
+  `CADX_EVALUATION_STATUS=error`, an empty `CADX_LAST_RUN_DIR`, and a
+  diagnostics file whose error is a `ParamsFileError` naming `params.yaml`;
+  the loop passed on iteration 3 with runs `0001` and `0002` only. Met.
+- **Design and requirements files.** A deleted design file
+  (`DesignFileError`) and a deleted requirements file (`FileNotFoundError`,
+  with `CADX_LAST_RUN_DIR` set to the real run) are repaired the same way and
+  the loop passes on iteration 3. A `ValueError` subclass raised by
+  `evaluate_run` is caught by base class and recorded under its own class
+  name. Met. A requirements file that does not parse raises
+  `yaml.YAMLError` from `evaluate_run` today, which is neither a `ValueError`
+  nor an `OSError`, so it is caught only once the other track's named
+  `ValueError` subclass merges; no test here covers the real unparsable file.
+- **Iteration 1 unchanged.** A list-valued params file still raises
+  `ParamsFileError` with no run directory, and a missing requirements file
+  still raises `FileNotFoundError`. Met.
+- **No agent, or the last iteration.** A design that deletes its own params
+  file ends `error`/`run_failed` after 3 iterations with `message` in the CLI
+  payload and in `loop.json`; a break on the last iteration ends the same way
+  without calling the agent; the CLI prints JSON with no traceback. Met.
+- **Converging loops unchanged.** `tests/test_loop_robustness.py`,
+  `tests/test_loop_orchestration.py`, and `tests/test_end_to_end_agent_loop.py`
+  pass unchanged, and a summary carries `message` only after an input error.
+- **Red evidence.** `tests/test_loop_input_failure.py` (11 tests): 9 failed
+  before the change; the 2 that passed pin the unchanged first-iteration
+  behavior.

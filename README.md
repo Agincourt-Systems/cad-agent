@@ -145,6 +145,13 @@ holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
 
 - A failed run (syntax error, exception in `build`, timeout) is passed to the
   agent so it can repair it; the loop does not stop there.
+- From iteration 2 on, a params, design, or requirements file that is missing
+  or malformed is a failed iteration too (ADR 0074): the iteration records
+  `input_error`, the agent sees `CADX_RUN_STATUS=error` and a
+  `CADX_DIAGNOSTICS_PATH` file beside `loop.json`
+  (`loop.iteration-N.input-error.json`, shaped like `diagnostics.json`), and
+  `CADX_LAST_RUN_DIR` is empty when no run directory was created. On
+  iteration 1 the same file is a CLI error, as for `cadx run`.
 - A render error is recorded as a `render_failed` entry in the iteration's
   `warnings` and the evaluation still runs.
 - `--agent-timeout-seconds` (default 1800, 0 disables) limits each agent
@@ -153,8 +160,8 @@ holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
 
 The result `reason` is `checks_passed` (exit 0), or `max_iterations`,
 `run_failed` (the limit was reached on a failed run; `status` is the run
-status), `agent_failed` (non-zero agent exit), or `agent_timeout` (all exit
-1). `artifacts/loop.json` records every iteration.
+status; the result also has `message` when that failure was an input file),
+`agent_failed` (non-zero agent exit), or `agent_timeout` (all exit 1). `artifacts/loop.json` records every iteration.
 
 ## Artifact Contract
 
