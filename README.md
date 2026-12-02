@@ -361,11 +361,17 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   nearest old one, can be read as the shorter move; a pattern moved by exactly
   its pitch pairs its coincident features geometrically (one removed, one
   added); a rotation is not modelled. The pass is an exact assignment,
-  O(N³) in the group size: 0.6 to 3 s for a 500-feature group, on top of
-  about 3.5 s for the geometric pass. A group whose assignment would have
-  more than 500 rows (left records plus right records minus the ids in both
-  runs) is paired by id instead, as before ADR 0080, so the cost stays
-  bounded; the result is the same unless the edit renumbered that group.
+  solved over near pairs and proved optimal over all pairs. In the worst
+  of five measured edits (rigid move, widened plate, hole added with a
+  small or a 1.3-pitch move, random scatter) a group takes 0.4 s at 500
+  features and 3.5 s at 2,000, and would take 25 s at 8,000; the geometric
+  pass looks candidates up in a hash grid and adds 0.05 s at 500 features
+  and 0.2 s at 2,000. A group whose assignment would have more than 2,500
+  rows (left records plus right records minus the ids in both runs), or
+  more than 500 rows and a solution that needs more than a fixed amount of
+  work (about 5 s), is paired by id instead, as before ADR 0080, so the
+  cost stays bounded; the result is the same unless the edit renumbered
+  that group.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
@@ -381,7 +387,18 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   object, an `objects` or `features` value that is present but not a list
   (`null` included), an object without a string `id`, or a feature whose
   `id` is not a string; the message names the file and the key. A feature
-  entry with no `id` at all is skipped.
+  entry with no `id` at all is skipped. So does a scalar metric present on
+  both sides that is not one finite number, and a malformed `checks.json`:
+  a top level that is not an object, a `checks` value that is present but
+  not a list, a check whose `id` is not a string, or two checks with the
+  same `id` (either status would hide the other). A check entry that is not
+  an object or has no `id` is skipped.
+- A NaN or infinite number (Python's `json` reads `NaN` and `Infinity`) is
+  not a measurement. As a locating fact it agrees with nothing, so the
+  record is not paired by geometry or by displacement and pairs only by its
+  id. As a field value or check status it is never unchanged, even against
+  the same token, and it is reported as the string `"NaN"`, `"Infinity"`,
+  or `"-Infinity"`, so the output is always strict JSON.
 
 ## Requirement check types
 
