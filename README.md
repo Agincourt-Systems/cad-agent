@@ -99,6 +99,9 @@ payload). The command exits 0 with `status: "ok"` when at least one output
 was produced, or when there was nothing to render. It exits 1 with
 `status: "error"` and a `message` only when every attempted output failed;
 `render` still writes the contact sheet (placeholders only) and the manifest.
+A view or section that comes out empty without failing (a section plane that
+misses the part) is also left out and its stale SVG deleted, with no warning;
+an unreadable STEP export deletes every stale view and section SVG.
 
 If `build123d` is not installed, `cadx run` still starts and reports a clear
 dependency error when the design source imports `build123d`.
@@ -209,7 +212,7 @@ authoritative artifact index.
 
 `spatial.json` merges published features with features detected from each
 part's STEP export (`detected: true`): planar datums, slots, and full
-cylinders. A full cylinder carries `convex` (ADR 0066):
+cylinders and cones. A full cylinder carries `convex` (ADR 0066):
 
 - `cylindrical_boss` (`convex: true`): material inside the surface, with
   `height` (axial length, mm) and `through: false`.
@@ -217,6 +220,17 @@ cylinders. A full cylinder carries `convex` (ADR 0066):
   `through: true` means the hole is open at both ends, so a hole through one
   flange of a larger part is through. A hole that is not through (blind, or
   the wide bore of a counterbore, which ends on its shoulder) has `depth` (mm).
+
+A full conical face (a countersink, a chamfered bore or boss, a taper) is a
+`conical_hole` (`convex: false`, with `depth`) or a `conical_boss`
+(`convex: true`, with `height`), ADR 0073. It carries `diameter_major`,
+`diameter_minor` (0 when the cone reaches its apex), `included_angle_deg` (the
+full apex angle, so a standard countersink reads 82 or 90), `center` (on the
+axis, mid-extent), and `axis` (from the narrow end toward the wide end). It has
+no `diameter`, so hole rules and `cadx bom` hole counts do not see it. A
+conical hole whose narrow end meets a coaxial `cylindrical_hole` of the same
+diameter names that hole in `countersink_of` (the publication's id when a
+publication absorbed the detected hole).
 
 Detected ids are `feat.auto_<label>_<kind>_<n>`, numbered per kind. When a
 detection confirms a publication, the publication keeps its id and every value

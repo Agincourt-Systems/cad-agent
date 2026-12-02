@@ -460,6 +460,19 @@ def _composite_translucent(
     scratch.paste((0, 0, 0, 0), box)
 
 
+def _fit_margin(size: tuple[int, int]) -> int:
+    """Blank border (px) kept around the fitted drawing on a ``size`` canvas.
+
+    48 px suits the default 900 x 650 canvas. A fixed 48 px exceeded a canvas
+    under 96 px, turned the fit scale negative and mirrored the image, so the
+    margin is capped at a quarter of the smaller side: the drawing always gets
+    at least half of it. Canvases whose smaller side is 192 px or more keep
+    48 px and their exact output.
+    """
+
+    return min(48, min(size) // 4)
+
+
 def _render_shaded(
     batches: list[dict[str, Any]],
     target: Path,
@@ -474,9 +487,15 @@ def _render_shaded(
     Translucent specs (``alpha`` < 255) are alpha-composited in paint order —
     glass shows what sits behind it — and the canvas stays plain RGB whenever
     every batch is opaque, preserving legacy byte-stability.
+
+    ``size`` is the canvas ``(width, height)`` in px; a canvas without pixels
+    (either side below 1) raises ``ValueError`` before anything is written.
     """
 
     from PIL import Image, ImageDraw
+
+    if size[0] < 1 or size[1] < 1:
+        raise ValueError(f"canvas size must be at least 1 x 1 px, got {size[0]} x {size[1]}")
 
     faces: list[dict[str, Any]] = []
     for batch in batches:
@@ -503,7 +522,7 @@ def _render_shaded(
     all_y = [point[1] for face in faces for point in face["points"]]
     min_x, max_x = min(all_x), max(all_x)
     min_y, max_y = min(all_y), max(all_y)
-    margin = 48
+    margin = _fit_margin(size)
     scale = min(
         (size[0] - margin * 2) / max(max_x - min_x, 1e-6),
         (size[1] - margin * 2) / max(max_y - min_y, 1e-6),
@@ -940,11 +959,16 @@ def _render_step_artifacts(
     from build123d import Plane, import_step
 
     export = _primary_export(exports)
+    views_dir = run_dir / "views"
     try:
         shape = import_step(export["path"])
         if not list(shape.faces()):
             raise ValueError("STEP import produced no geometry")
     except Exception as exc:
+        # No view or section is produced, so none from an earlier render of
+        # this run may remain looking current.
+        for name in (*VIEWPORTS, *SECTION_VIEWPORTS):
+            (views_dir / f"{name}.svg").unlink(missing_ok=True)
         return [], [], [
             {
                 "type": "render_step_failed",
@@ -953,7 +977,6 @@ def _render_step_artifacts(
                 "message": str(exc),
             }
         ]
-    views_dir = run_dir / "views"
     warnings: list[dict[str, Any]] = []
     rendered: list[dict[str, Any]] = []
     for name, origin in VIEWPORTS.items():
@@ -966,6 +989,9 @@ def _render_step_artifacts(
             lambda target=target, origin=origin: _write_projection_svg(shape, target, origin),
         )
         if not written:
+            # An empty projection writes nothing; a file from an earlier
+            # render must not stand in for it (a raise is cleaned by the guard).
+            target.unlink(missing_ok=True)
             continue
         rendered.append(
             {
@@ -994,6 +1020,7 @@ def _render_step_artifacts(
             return _write_projection_svg(section_shape, target, origin)
 
         if not _guard_output(warnings, "section", name, target, produce_section):
+            target.unlink(missing_ok=True)  # as for views: a cut of nothing leaves no file
             continue
         sections.append(
             {

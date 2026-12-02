@@ -8,7 +8,7 @@ agent needs immediately.
 
 from __future__ import annotations
 
-from math import cos, pi, sin, sqrt
+from math import cos, degrees, pi, sin, sqrt
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,13 +23,37 @@ from cadx.shared import resolve_export_path, vector_from
 # double-counting on purpose: that discrepancy is signal for the agent.
 _DEDUP_TOLERANCE = 0.05
 
-# Size properties compared during deduplication when both sides publish them.
-_DEDUP_SIZE_PROPERTIES = ("diameter", "width", "length")
+# Size properties compared during deduplication when both sides publish them,
+# with the largest mismatch that still counts as the same feature. Lengths use
+# _DEDUP_TOLERANCE (mm); a cone's included angle (ADR 0073) is in degrees, and
+# 0.05 degrees keeps a published 82 degree countersink apart from a measured 90.
+_DEDUP_SIZE_TOLERANCES = {
+    "diameter": _DEDUP_TOLERANCE,
+    "width": _DEDUP_TOLERANCE,
+    "length": _DEDUP_TOLERANCE,
+    "diameter_major": _DEDUP_TOLERANCE,
+    "diameter_minor": _DEDUP_TOLERANCE,
+    "included_angle_deg": 0.05,
+}
 
 # Kinds whose published "center" may legitimately sit anywhere along the
 # feature axis, so matching measures radial distance to the detected axis
 # line instead of point-to-point distance.
 _AXIAL_KINDS = {"cylindrical_hole", "cylindrical_boss"}
+
+# Full conical faces (ADR 0073). They match publications by axis line like
+# cylinders, but carry no ``diameter``, so they stay out of the sheet-hole
+# suppression and every rule that reads one.
+_CONICAL_KINDS = {"conical_hole", "conical_boss"}
+
+# A conical face is a full revolution when its angular parameter spans 2*pi
+# within this many radians (ADR 0073).
+_FULL_TURN_TOLERANCE = 1e-6
+
+# A cone's narrow end meets a bore (``countersink_of``, ADR 0073) when the
+# diameters and the end centres agree within this many mm: far above
+# round-off on one BREP, far below any real step between two diameters.
+_COUNTERSINK_TOLERANCE = 1e-3
 
 # Radius tolerance (mm) for recognising a folded-solid re-detection of an
 # authored sheet-metal hole (D-029, ADR 0051). A folded sheet blank's only
@@ -166,18 +190,20 @@ def _perpendicular_basis(unit: list[float]) -> tuple[list[float], list[float]]:
     return first, second
 
 
-def _is_convex(face: Any, axis: list[float]) -> bool:
-    """True when the material is inside a cylindrical face (a boss), False
-    when it surrounds the face (a hole). ADR 0066.
+def _is_convex(face: Any, axis: list[float], origin: list[float] | None = None) -> bool:
+    """True when the material is inside a face of revolution (a boss), False
+    when it surrounds the face (a hole). ADR 0066, ADR 0073.
 
     ``Face.normal_at`` honours the face orientation, so it is the solid's
     outward normal: it points away from the axis on a boss and toward the
-    axis in a hole.
+    axis in a hole. ``origin`` is a point on the axis (mm); it defaults to
+    ``face.axis_of_rotation``, which build123d provides for cylinders only.
     """
 
     point = vector_from(face.position_at(0.5, 0.5))
     normal = vector_from(face.normal_at(0.5, 0.5))
-    origin = vector_from(face.axis_of_rotation.position)
+    if origin is None:
+        origin = vector_from(face.axis_of_rotation.position)
     unit = _unit(axis)
     offset = [p - o for p, o in zip(point, origin, strict=True)]
     along = _dot(offset, unit)
@@ -257,6 +283,82 @@ def _plane_feature(face: Any, label: str, index: int) -> dict[str, Any]:
         "bbox": bbox,
         "detected": True,
     }
+
+
+def _cone_feature(face: Any, label: str) -> tuple[dict[str, Any], list[float]] | None:
+    """Measure a conical face; ``None`` when it is not a full revolution.
+
+    Returns the feature record (ADR 0073 fields, without ``id``) and the
+    centre of the cone's narrow end on its axis (mm), which
+    :func:`_countersink_target` needs. Every value comes from the cone
+    surface and the face's parametric range, so it does not depend on the
+    pose: OCCT's cone at parameters (u, v) has radius ``R + v sin(a)`` at axial
+    distance ``v cos(a)`` from its reference point, for semi-angle ``a``.
+    """
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools
+
+    u_min, u_max, v_min, v_max = BRepTools.UVBounds_s(face.wrapped)
+    if u_max - u_min < 2 * pi - _FULL_TURN_TOLERANCE:
+        return None
+    cone = BRepAdaptor_Surface(face.wrapped).Cone()
+    semi_angle = cone.SemiAngle()
+    reference_radius = cone.RefRadius()
+    origin = vector_from(cone.Location().Coord())
+    direction = vector_from(cone.Axis().Direction().Coord())
+
+    def radius_at(v: float) -> float:
+        return reference_radius + v * sin(semi_angle)
+
+    def point_at(v: float) -> list[float]:
+        return [o + v * cos(semi_angle) * d for o, d in zip(origin, direction, strict=True)]
+
+    v_narrow, v_wide = (v_min, v_max) if radius_at(v_min) <= radius_at(v_max) else (v_max, v_min)
+    # The radius grows along the surface direction when the semi-angle is
+    # positive; the record's axis always points from the narrow end to the wide.
+    axis = direction if semi_angle > 0 else [-d for d in direction]
+    minor = 2 * max(radius_at(v_narrow), 0.0)
+    convex = _is_convex(face, axis, origin)
+    feature: dict[str, Any] = {
+        "kind": "conical_boss" if convex else "conical_hole",
+        "source_object": f"obj.{label}",
+        "center": point_at((v_min + v_max) / 2),
+        "axis": axis,
+        "diameter_major": 2 * radius_at(v_wide),
+        # A cone that reaches its apex computes a round-off residue here.
+        "diameter_minor": minor if minor >= 1e-6 else 0.0,
+        "included_angle_deg": degrees(2 * abs(semi_angle)),
+        "height" if convex else "depth": (v_max - v_min) * cos(semi_angle),
+        "convex": convex,
+        "detected": True,
+    }
+    return feature, point_at(v_narrow)
+
+
+def _countersink_target(
+    sink: dict[str, Any], narrow_center: list[float], bores: list[tuple[dict[str, Any], list[list[float]]]]
+) -> str | None:
+    """Id of the bore a conical hole countersinks, or ``None`` (ADR 0073).
+
+    ``bores`` pairs each detected ``cylindrical_hole`` of the same part with
+    the centres of its two end circles (mm). The cone's narrow circle must
+    coincide with one of those end circles: same diameter, parallel axes,
+    and the same centre. Coincident centres on parallel axes put the two
+    axes on one line.
+    """
+
+    for bore, ends in bores:
+        if abs(bore["diameter"] - sink["diameter_minor"]) > _COUNTERSINK_TOLERANCE:
+            continue
+        if not _axes_parallel(bore["axis"], sink["axis"]):
+            continue
+        if any(
+            sqrt(sum((e - n) ** 2 for e, n in zip(end, narrow_center, strict=True))) <= _COUNTERSINK_TOLERANCE
+            for end in ends
+        ):
+            return str(bore["id"])
+    return None
 
 
 def _axes_parallel(axis_a: list[float], axis_b: list[float]) -> bool:
@@ -382,7 +484,8 @@ def _slot_features(partial_cylinders: list[dict[str, Any]], label: str) -> list[
 def _detected_topology_features(
     shape: Any, label: str, bend_radii: list[float] | None = None
 ) -> list[dict[str, Any]]:
-    """Detect planar datums, cylindrical holes, bosses, and simple slots.
+    """Detect planar datums, cylindrical and conical holes and bosses, and
+    simple slots.
 
     ``bend_radii`` is the list of published bend ``inside_radius`` values for this
     part (empty/None for a non-sheet-metal part). When present, partial-cylinder
@@ -392,6 +495,10 @@ def _detected_topology_features(
 
     detected: list[dict[str, Any]] = []
     partial_cylinders: list[dict[str, Any]] = []
+    # For countersink_of (ADR 0073): each conical hole with its narrow-end
+    # centre, and each cylindrical hole with its two end centres.
+    sinks: list[tuple[dict[str, Any], list[float]]] = []
+    bores: list[tuple[dict[str, Any], list[list[float]]]] = []
     plane_index = 1
     # Built once, and only when a concave cylinder needs its ends probed
     # (ADR 0066).
@@ -402,6 +509,13 @@ def _detected_topology_features(
         if geom_type.endswith("PLANE"):
             detected.append(_plane_feature(face, label, plane_index))
             plane_index += 1
+            continue
+        if geom_type.endswith("CONE"):
+            measured = _cone_feature(face, label)
+            if measured is not None:
+                detected.append(measured[0])
+                if measured[0]["kind"] == "conical_hole":
+                    sinks.append(measured)
             continue
         if not geom_type.endswith("CYLINDER"):
             continue
@@ -456,6 +570,10 @@ def _detected_topology_features(
                 feature["height"] = extent
             elif not through:
                 feature["depth"] = extent
+            if not convex:
+                bores.append(
+                    (feature, [[c + sense * extent / 2 * u for c, u in zip(center, _unit(axis), strict=True)] for sense in (1.0, -1.0)])
+                )
             detected.append(feature)
         else:
             partial_cylinders.append(
@@ -483,6 +601,10 @@ def _detected_topology_features(
     for feature in detected:
         id_counters[feature["kind"]] = id_counters.get(feature["kind"], 0) + 1
         feature.setdefault("id", f"feat.auto_{label}_{feature['kind']}_{id_counters[feature['kind']]}")
+    for sink, narrow_center in sinks:
+        target = _countersink_target(sink, narrow_center, bores)
+        if target is not None:
+            sink["countersink_of"] = target
     return detected
 
 
@@ -560,13 +682,13 @@ def _coerce_point(value: Any) -> list[float] | None:
 def _sizes_match(explicit: dict[str, Any], detected: dict[str, Any]) -> bool:
     """Compare size properties present on both features within tolerance."""
 
-    for name in _DEDUP_SIZE_PROPERTIES:
+    for name, tolerance in _DEDUP_SIZE_TOLERANCES.items():
         if name in explicit and name in detected:
             try:
                 mismatch = abs(float(explicit[name]) - float(detected[name]))
             except (TypeError, ValueError):
                 return False
-            if mismatch > _DEDUP_TOLERANCE:
+            if mismatch > tolerance:
                 return False
     return True
 
@@ -574,7 +696,7 @@ def _sizes_match(explicit: dict[str, Any], detected: dict[str, Any]) -> bool:
 def _center_distance(explicit_center: list[float], detected: dict[str, Any]) -> float:
     """Distance from an explicit center to the detected feature's location.
 
-    Cylindrical features are identified by their axis line: the component of
+    Cylindrical and conical features are identified by their axis line: the component of
     the offset along the detected axis is discarded because publications may
     place the "center" at either face or at mid-depth. Other kinds compare
     plain point-to-point distance.
@@ -582,7 +704,8 @@ def _center_distance(explicit_center: list[float], detected: dict[str, Any]) -> 
 
     detected_center = detected["center"]
     delta = [explicit_c - detected_c for explicit_c, detected_c in zip(explicit_center, detected_center, strict=False)]
-    axis = _coerce_point(detected.get("axis")) if detected.get("kind") in _AXIAL_KINDS else None
+    on_axis_line = detected.get("kind") in _AXIAL_KINDS or detected.get("kind") in _CONICAL_KINDS
+    axis = _coerce_point(detected.get("axis")) if on_axis_line else None
     if axis is not None:
         length = sqrt(sum(component * component for component in axis))
         if length > 0:
@@ -692,21 +815,21 @@ def _is_sheet_hole_redetection(
     return any(abs(radius - authored) <= _SHEET_HOLE_RADIUS_TOLERANCE for authored in radii)
 
 
-def _confirm_authored_hole(merged: list[dict[str, Any]], detected: dict[str, Any]) -> None:
+def _confirm_authored_hole(merged: list[dict[str, Any]], detected: dict[str, Any]) -> str | None:
     """Mark the authored sheet hole that a suppressed re-detection corroborates.
 
     Emits the same ``confirmed_by_detection`` signal the ADR 0012 dedup emits, so
     an agent still learns the authored hole reached the solid even though the
     re-detection itself is dropped. Picks the first not-yet-confirmed authored hole
     of matching radius on the same source, so several equal-diameter holes are each
-    confirmed at most once.
+    confirmed at most once. Returns the id of the hole it marked, or ``None``.
     """
 
     source = detected.get("source_object")
     try:
         radius = float(detected["diameter"]) / 2.0
     except (KeyError, TypeError, ValueError):
-        return
+        return None
     for feature in merged:
         if feature.get("kind") != "cylindrical_hole" or feature.get("detected"):
             continue
@@ -721,7 +844,8 @@ def _confirm_authored_hole(merged: list[dict[str, Any]], detected: dict[str, Any
             continue
         if abs(authored - radius) <= _SHEET_HOLE_RADIUS_TOLERANCE:
             feature["confirmed_by_detection"] = True
-            return
+            return feature.get("id")
+    return None
 
 
 def _merge_features(
@@ -753,6 +877,9 @@ def _merge_features(
 
     merged = [dict(feature) for feature in explicit_features]
     authored_radii = _authored_sheet_hole_radii(explicit_features)
+    # Detected id -> id of the feature that took its place (None: nothing
+    # did), so a ``countersink_of`` never names a dropped detection (ADR 0073).
+    successors: dict[str, str | None] = {}
     for detected in detected_features:
         index = next(
             (position for position, stated in enumerate(explicit_features) if _is_duplicate(stated, detected)),
@@ -761,6 +888,7 @@ def _merge_features(
         if index is not None:
             match = merged[index]
             match["confirmed_by_detection"] = True
+            successors[detected.get("id", "")] = match.get("id")
             added = [
                 key for key in detected if key not in match and key not in _MERGE_EXCLUDED_KEYS
             ]
@@ -770,10 +898,37 @@ def _merge_features(
             continue
         if _is_sheet_hole_redetection(detected, authored_radii):
             # Drop the folded-frame duplicate; corroborate the authored hole.
-            _confirm_authored_hole(merged, detected)
+            successors[detected.get("id", "")] = _confirm_authored_hole(merged, detected)
             continue
         merged.append(detected)
+    _redirect_countersinks(merged, successors)
     return merged
+
+
+def _redirect_countersinks(merged: list[dict[str, Any]], successors: dict[str, str | None]) -> None:
+    """Point each detected ``countersink_of`` at the feature that absorbed its
+    bore, or remove it when no feature did (ADR 0073).
+
+    Only a value detection supplied is rewritten (on a detected record, or one
+    listed in ``detected_fields``); a value a publication states is kept.
+    """
+
+    for feature in merged:
+        target = feature.get("countersink_of")
+        if not isinstance(target, str) or target not in successors:
+            continue
+        fields = feature.get("detected_fields", [])
+        if not feature.get("detected") and "countersink_of" not in fields:
+            continue
+        successor = successors[target]
+        if successor is not None:
+            feature["countersink_of"] = successor
+            continue
+        del feature["countersink_of"]
+        if "countersink_of" in fields:
+            fields.remove("countersink_of")
+            if not fields:
+                del feature["detected_fields"]
 
 
 def _coerce_matrix(value: Any) -> list[list[float]] | None:
