@@ -494,7 +494,11 @@ something:
 - A `spatial.json` whose `objects` or `features` is present but not a list
   (for example `null`) fails each check that reads it with the error
   `spatial.json has no object list: 'objects' is null` (or the feature
-  equivalent). `cadx bom`, `cadx render`, and `cadx shots` stop on the same
+  equivalent). So does an entry of either list that is not a mapping, or an
+  object without a string `label`, with an error naming the list and index
+  (`spatial.json objects[2] is null, not an object`,
+  `spatial.json objects[0] has no "label"`). A feature needs no particular
+  key. `cadx bom`, `cadx render`, and `cadx shots` stop on the same
   message as a JSON error (exit 1, no traceback) before writing any output. A missing key
   means nothing was published.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
