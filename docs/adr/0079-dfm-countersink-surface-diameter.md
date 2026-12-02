@@ -73,7 +73,8 @@ distorts when the part is cut or loaded, and a check that passes it is wrong.
 7. **Other rules.** `min_hole_diameter` keeps judging the bore's `diameter`:
    the drill size is what a shop's minimum hole limit is about. `hole_to_bend`
    is not changed by this ADR (the brief limits the decision to the two rules
-   above; extending it is a separate proposal).
+   above; extending it is a separate proposal). *The `hole_to_bend` part is
+   superseded by ADR 0083: it also measures at the countersink.*
 
 8. **Old runs.** A `spatial.json` written before ADR 0073 has no conical
    features, so no bore has a countersink and every rule gives exactly the
