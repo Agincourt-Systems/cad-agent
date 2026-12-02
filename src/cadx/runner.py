@@ -24,6 +24,24 @@ from cadx.files import load_params, next_run_dir, read_json, write_json, write_y
 from cadx.registry import clear_registry, publish, snapshot_registry
 
 
+class DesignFileError(ValueError):
+    """The design path is missing or is not a regular file.
+
+    An input error, like :class:`cadx.files.ParamsFileError`: the CLI reports
+    it as a JSON error without a traceback (ADR 0061 convention).
+    """
+
+
+def check_design_file(source: Path) -> None:
+    """Raise :class:`DesignFileError` unless ``source`` is a regular file.
+
+    The message is ``design file not found: <source>`` with the path as given.
+    """
+
+    if not source.is_file():
+        raise DesignFileError(f"design file not found: {source}")
+
+
 def runtime_metadata() -> dict[str, Any]:
     """Capture runtime versions that affect reproducibility."""
 
@@ -172,9 +190,11 @@ def run_design(
     ``params_required`` is True when the user named ``params_path``
     explicitly. Raises :class:`cadx.files.ParamsFileError` before any run
     directory is created when that file is missing, or when the params file
-    is not a YAML mapping (ADR 0061).
+    is not a YAML mapping (ADR 0061). Raises :class:`DesignFileError`, also
+    before any run directory exists, when ``source`` is not a regular file.
     """
 
+    check_design_file(source)
     source_path = source.resolve()
     import_path = (import_dir or source_path.parent).resolve()
     params = load_params(params_path, required=params_required)

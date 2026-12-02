@@ -21,7 +21,7 @@ from cadx.files import ParamsFileError, init_project
 from cadx.inspector import inspect_run
 from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
 from cadx.renderer import render_run, render_shots
-from cadx.runner import run_design
+from cadx.runner import DesignFileError, run_design
 
 
 def _print(payload: dict[str, Any]) -> None:
@@ -266,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
-    except ParamsFileError as exc:
+    except (ParamsFileError, DesignFileError) as exc:
         # An input error, not a bug: the message names the file, so no traceback.
         _print({"status": "error", "message": str(exc)})
         return 1

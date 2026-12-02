@@ -108,7 +108,9 @@ When it is omitted, `params.yaml` in the working directory is used if it
 exists and a missing file means "no parameters". A path given explicitly must
 exist. A params file that does not parse, or is not a mapping, fails the
 command with `{"status": "error", "message": ...}` naming the file and exit 1,
-before any run directory is created.
+before any run directory is created. A design path that does not exist, or is
+not a regular file, fails `run` and `loop` the same way with the message
+`design file not found: PATH`.
 
 ### Exit codes
 
@@ -118,7 +120,7 @@ subcommand prints `{"status": "error", "message": ...}`.
 | Subcommand | Exit 0 means | Exit 1 means |
 |---|---|---|
 | `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
-| `run` | run `status` is `ok` | the run failed (`error`, `timeout`), or the params file is missing or malformed |
+| `run` | run `status` is `ok` | the run failed (`error`, `timeout`), the design file is missing, or the params file is missing or malformed |
 | `evaluate` | every check passed | at least one check failed, or an error stopped the command |
 | `sweep` | every parametric set passed | at least one set failed, or an error |
 | `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
