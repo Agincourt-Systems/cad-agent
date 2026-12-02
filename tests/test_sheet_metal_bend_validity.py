@@ -132,17 +132,24 @@ def _grid():
                 yield thickness, 0.44, limit * 0.999, direction, radius, False
 
 
-@pytest.mark.kernel
-@pytest.mark.parametrize("thickness,k_factor,angle,direction,radius,accept", list(_grid()))
+def _grid_params():
+    # Only accepted cases build a solid; a rejected bend raises in validation
+    # before build123d is imported, so it runs in the fast suite.
+    for case in _grid():
+        marks = [pytest.mark.kernel] if case[-1] else []
+        yield pytest.param(*case, marks=marks)
+
+
+@pytest.mark.parametrize("thickness,k_factor,angle,direction,radius,accept", list(_grid_params()))
 def test_grid_accepted_bends_are_valid_and_rejected_bends_raise(
     thickness, k_factor, angle, direction, radius, accept
 ):
-    pytest.importorskip("build123d")
     kwargs = dict(
         angle_deg=angle, inside_radius=radius, k_factor=k_factor,
         thickness=thickness, width=20.0, direction=direction,
     )
     if accept:
+        pytest.importorskip("build123d")
         part = bend(30.0, 20.0, **kwargs)
         assert part.folded.is_valid
         # ADR 0075 decision 5: the legs plus an annular sector at the true radius.
