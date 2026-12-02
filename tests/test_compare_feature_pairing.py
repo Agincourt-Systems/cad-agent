@@ -136,20 +136,105 @@ def test_changed_fact_in_place_is_listed_by_left_id_without_an_id_field(tmp_path
     assert result["summary"]["counts"]["features_changed"] == 1
 
 
-def test_hole_moved_beyond_tolerance_is_removed_plus_added(tmp_path):
-    left = [_hole(1, 10.0)]
-    right = [_hole(1, 10.01)]
+def test_hole_moved_beyond_tolerance_with_its_id_is_changed(tmp_path):
+    # Pass two (same id, both unpaired) reports the move as the pre-0071 code did.
+    features = _compare(tmp_path, [_hole(1, 10.0)], [_hole(1, 10.01)])["changes"]["features"]
+
+    assert features["changed"] == {
+        "feat.auto_plate_cylindrical_hole_1": {"center": {"left": [10.0, 10.0, 2.0], "right": [10.01, 10.0, 2.0]}}
+    }
+    assert features["added"] == features["removed"] == [] and features["renumbered"] == {}
+
+
+def test_hole_moved_and_renumbered_is_removed_plus_added(tmp_path):
+    # Neither pass pairs it: the geometry differs and so does the id.
+    features = _compare(tmp_path, [_hole(1, 10.0)], [_hole(2, 10.01)])["changes"]["features"]
+    assert features["removed"] == ["feat.auto_plate_cylindrical_hole_1"]
+    assert features["added"] == ["feat.auto_plate_cylindrical_hole_2"]
+    assert features["changed"] == {}
+
+
+def test_size_beyond_tolerance_with_its_id_is_changed(tmp_path):
+    features = _compare(tmp_path, [_hole(1, 10.0)], [_hole(1, 10.0, diameter=5.5)])["changes"]["features"]
+    assert features["changed"] == {"feat.auto_plate_cylindrical_hole_1": {"diameter": {"left": 5.0, "right": 5.5}}}
+    assert features["added"] == features["removed"] == []
+
+
+def test_id_fallback_needs_same_kind_and_source_object(tmp_path):
+    # Hand-made records: the same detected id on a different object or kind
+    # is not the same feature.
+    left = [_hole(1, 10.0), _hole(1, 20.0, id="feat.auto_x_1")]
+    right = [
+        _hole(1, 40.0, source_object="obj.tab"),
+        _hole(1, 50.0, id="feat.auto_x_1", kind="cylindrical_boss"),
+    ]
+    features = _compare(tmp_path, left, right)["changes"]["features"]
+    assert features["changed"] == {}
+    assert features["removed"] == features["added"] == ["feat.auto_plate_cylindrical_hole_1", "feat.auto_x_1"]
+
+
+def _part_faces(x0, length, holes):
+    """Four planar datums of a ``length`` x 20 x 4 plate starting at ``x0``, then its holes."""
+
+    x1 = x0 + length
+    middle = (x0 + x1) / 2
+    faces = [
+        _datum(1, [x0, 10.0, 2.0], [-1.0, 0.0, 0.0], 80.0),
+        _datum(2, [x1, 10.0, 2.0], [1.0, 0.0, 0.0], 80.0),
+        _datum(3, [middle, 10.0, 4.0], [0.0, 0.0, 1.0], length * 20.0),
+        _datum(4, [middle, 10.0, 0.0], [0.0, 0.0, -1.0], length * 20.0),
+    ]
+    return faces + [_hole(n, x) for n, x in enumerate(holes, start=1)]
+
+
+def test_part_moved_5_mm_reports_its_detected_features_as_changed(tmp_path):
+    left = _part_faces(0.0, 80.0, [10.0, 30.0])
+    right = _part_faces(5.0, 80.0, [15.0, 35.0])
     features = _compare(tmp_path, left, right)["changes"]["features"]
 
-    # Same id, but a detected id says nothing about identity: no move guess.
-    assert features["removed"] == ["feat.auto_plate_cylindrical_hole_1"]
-    assert features["added"] == ["feat.auto_plate_cylindrical_hole_1"]
-    assert features["changed"] == {} and features["renumbered"] == {}
+    assert features["added"] == features["removed"] == []
+    assert features["renumbered"] == {}
+    assert sorted(features["changed"]) == sorted(record["id"] for record in left)
+    for record in left:
+        center = features["changed"][record["id"]]["center"]
+        assert center["right"][0] - center["left"][0] == pytest.approx(5.0)
+        assert list(features["changed"][record["id"]]) == ["center"]
 
 
-def test_size_beyond_tolerance_is_removed_plus_added(tmp_path):
-    features = _compare(tmp_path, [_hole(1, 10.0)], [_hole(1, 10.0, diameter=5.5)])["changes"]["features"]
-    assert features["removed"] == features["added"] == ["feat.auto_plate_cylindrical_hole_1"]
+def test_widened_plate_keeps_holes_and_reports_moved_faces(tmp_path):
+    left = _part_faces(0.0, 80.0, [10.0, 30.0])
+    right = _part_faces(0.0, 90.0, [10.0, 30.0])
+    features = _compare(tmp_path, left, right)["changes"]["features"]
+
+    assert features["added"] == features["removed"] == []
+    # The -x end face and both holes did not move.
+    assert sorted(features["changed"]) == [
+        "feat.auto_plate_planar_datum_2",
+        "feat.auto_plate_planar_datum_3",
+        "feat.auto_plate_planar_datum_4",
+    ]
+    assert features["changed"]["feat.auto_plate_planar_datum_2"] == {
+        "center": {"left": [80.0, 10.0, 2.0], "right": [90.0, 10.0, 2.0]}
+    }
+    assert set(features["changed"]["feat.auto_plate_planar_datum_3"]) == {"center", "area"}
+
+
+def test_added_first_hole_with_the_others_moved_can_mispair(tmp_path):
+    # Pass one finds no geometric match, so pass two pairs by id, which is
+    # what id pairing always did: each old hole is paired with the new-run
+    # hole that took its number, and the last new hole is the one "added".
+    left = [_hole(1, 10.0), _hole(2, 30.0), _hole(3, 50.0)]
+    right = [_hole(1, 0.0), _hole(2, 15.0), _hole(3, 35.0), _hole(4, 55.0)]
+    features = _compare(tmp_path, left, right)["changes"]["features"]
+
+    assert features["added"] == ["feat.auto_plate_cylindrical_hole_4"]
+    assert features["removed"] == []
+    assert {fid: change["center"]["right"][0] for fid, change in features["changed"].items()} == {
+        "feat.auto_plate_cylindrical_hole_1": 0.0,
+        "feat.auto_plate_cylindrical_hole_2": 15.0,
+        "feat.auto_plate_cylindrical_hole_3": 35.0,
+    }
+    assert features["renumbered"] == {}
 
 
 def test_difference_within_tolerance_pairs_and_is_not_a_change(tmp_path):
@@ -170,11 +255,13 @@ def test_axis_pairs_and_compares_up_to_sign(tmp_path):
 
 
 def test_planar_normal_keeps_its_sign(tmp_path):
-    # An outward normal that flips is a different face.
+    # An outward normal that flips is a different face (ids differ, so the
+    # id fallback does not pair them either).
     left = [_datum(1, [40.0, 10.0, 2.0], [0.0, 0.0, 1.0], 100.0)]
-    right = [_datum(1, [40.0, 10.0, 2.0], [0.0, 0.0, -1.0], 100.0)]
+    right = [_datum(2, [40.0, 10.0, 2.0], [0.0, 0.0, -1.0], 100.0)]
     features = _compare(tmp_path, left, right)["changes"]["features"]
-    assert features["removed"] == features["added"] == ["feat.auto_plate_planar_datum_1"]
+    assert features["removed"] == ["feat.auto_plate_planar_datum_1"]
+    assert features["added"] == ["feat.auto_plate_planar_datum_2"]
 
 
 def test_kind_must_match(tmp_path):

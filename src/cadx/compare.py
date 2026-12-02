@@ -197,18 +197,19 @@ def _same_fact(key: str, left: Any, right: Any, line_sign_free: bool) -> bool:
     return _same(left, right)
 
 
-def _changed_fields(old: dict[str, Any], new: dict[str, Any], geometric: bool) -> dict[str, Any]:
+def _changed_fields(old: dict[str, Any], new: dict[str, Any], detected_pair: bool) -> dict[str, Any]:
     """Fields that differ, as ``{field: {"left", "right"}}``.
 
-    A geometric pair does not compare ``id`` (a renumbering is not a change)
-    and compares a line direction up to sign.
+    A pair of detection-numbered records (either pass) does not compare ``id``
+    (a renumbering is not a change) and compares a line direction up to sign,
+    because the inspector does not fix the sign of a cylinder axis.
     """
 
-    skip = {"id"} if geometric else set()
+    skip = {"id"} if detected_pair else set()
     return {
         key: {"left": old.get(key), "right": new.get(key)}
         for key in sorted((old.keys() | new.keys()) - skip)
-        if key not in old or key not in new or not _same_fact(key, old[key], new[key], geometric)
+        if key not in old or key not in new or not _same_fact(key, old[key], new[key], detected_pair)
     }
 
 
@@ -245,9 +246,10 @@ def _geometric_pairs(
 def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
     """Features added, removed, changed (per field), and renumbered (ADR 0071).
 
-    Authored ids pair by id. Detection-numbered ids pair by geometry, so a
-    feature renumbered by an added hole is not reported as removed and added;
-    ``renumbered`` maps its left id to its right id. ``changed`` is keyed by
+    Authored ids pair by id. Detection-numbered ids pair by geometry first, so
+    a feature renumbered by an added hole is not reported as removed and
+    added (``renumbered`` maps its left id to its right id); records left over
+    then pair by id, so a moved feature is ``changed``. ``changed`` is keyed by
     the left id.
     """
 
@@ -262,18 +264,28 @@ def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, 
         if not (by_geometry(left_features[feature_id]) and by_geometry(right_features[feature_id]))
     ]
     id_paired = {feature_id for feature_id, _, _ in pairs}
+    left_detected = {k: v for k, v in left_features.items() if k not in id_paired and by_geometry(v)}
+    right_detected = {k: v for k, v in right_features.items() if k not in id_paired and by_geometry(v)}
+    # Pass one: geometry, which survives a renumbering.
+    geometric = _geometric_pairs(left_detected, right_detected)
+    pairs += [(left_id, right_id, True) for left_id, right_id in geometric]
+    # Pass two: a detected record that moved or resized keeps its id when
+    # the edit did not renumber its kind on its object, so the same id is
+    # the pre-ADR 0071 pairing. It is applied only to records pass one left,
+    # so it never reports more added or removed than id pairing did.
+    left_left = left_detected.keys() - {left_id for left_id, _ in geometric}
+    right_left = right_detected.keys() - {right_id for _, right_id in geometric}
     pairs += [
-        (left_id, right_id, True)
-        for left_id, right_id in _geometric_pairs(
-            {k: v for k, v in left_features.items() if k not in id_paired and by_geometry(v)},
-            {k: v for k, v in right_features.items() if k not in id_paired and by_geometry(v)},
-        )
+        (feature_id, feature_id, True)
+        for feature_id in left_left & right_left
+        if (left_detected[feature_id].get("kind"), left_detected[feature_id].get("source_object"))
+        == (right_detected[feature_id].get("kind"), right_detected[feature_id].get("source_object"))
     ]
 
     changed: dict[str, dict[str, Any]] = {}
     renumbered: dict[str, str] = {}
-    for left_id, right_id, geometric in sorted(pairs):
-        fields = _changed_fields(left_features[left_id], right_features[right_id], geometric)
+    for left_id, right_id, detected_pair in sorted(pairs):
+        fields = _changed_fields(left_features[left_id], right_features[right_id], detected_pair)
         if fields:
             changed[left_id] = fields
         if left_id != right_id:

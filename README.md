@@ -257,10 +257,14 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   `changes.features.renumbered` maps each renumbered left id to its right
   id. A renumbering alone is not a change. `changed` is keyed by the left
   id, and other facts (`through`, `depth`, `area`) are reported there.
-- A detected feature that moved or resized beyond the tolerance is reported
-  as removed plus added; moves are not guessed. Moving a part therefore
-  lists all its detected features as removed and added, while
-  `changes.objects` shows the move.
+- Detected features that geometry does not pair are then paired by id
+  (same id, `kind`, and `source_object`), as before ADR 0071. A part moved
+  by a parameter edit, or a plate whose faces moved when it was resized,
+  therefore shows each moved feature once under `changed` with its left and
+  right `center`. Only a feature that both moved and was renumbered is
+  removed plus added. When an edit adds a feature that is detected first
+  and also moves the others, the id pass can pair a feature with the one
+  that took its number, as id pairing always could.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`

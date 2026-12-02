@@ -72,10 +72,25 @@ hole was added and nothing else changed.
      `summary.counts`.
    - Unpaired records are listed in `added` (right ids) and `removed` (left
      ids), as now.
-6. **Moves are not guessed.** A feature whose locating facts moved beyond
-   the tolerance is removed plus added, including every detected feature of
-   a part whose placement changed. The object's own deltas
-   (`changes.objects[<id>]`) still show the move. The README says so.
+6. **Id fallback as a second pass** (revised; see the revision note). The
+   pairing of detection-numbered records has two passes:
+   - Pass one is the geometric pairing of points 3 and 4.
+   - Pass two takes the records still unpaired on both sides and pairs
+     those with the same id, kind, and `source_object` on both sides, which
+     is exactly what the code before this ADR did. Such a pair is reported
+     under `changed` with every differing field. As in pass one, `id` is not
+     compared and `axis` is compared up to sign, because the inspector does
+     not fix the sign of a cylinder axis; a hole whose detected axis flipped
+     is not a change.
+   - Only records unpaired after both passes are `added` or `removed`.
+   A part moved by a parameter edit, or a plate whose faces moved when it
+   was widened, therefore shows each moved feature once under `changed`
+   with its left and right `center`. Pass two runs only on what pass one
+   left, so it never reports more added or removed records than id pairing
+   did. When an edit both renumbers and moves features (a hole added first
+   in detection order while the others move), pass one finds nothing and
+   pass two pairs each old record with the new record that took its number:
+   the same mispairing id pairing always gave.
 7. **Compatibility.** Every existing key keeps its name and meaning:
    `added`, `removed`, `changed`, and the counts. For runs whose features
    all have authored ids (every existing compare test), the output is
@@ -95,13 +110,19 @@ hole was added and nothing else changed.
   nearest-first. With candidates restricted to matches within the
   tolerance, two candidates for one record are coincident features; the
   greedy order and the id tie-break give a stable answer at lower cost.
-- **Fall back to id pairing for leftover detected records.** Rejected: after
-  geometric pairing, two leftovers with the same id are different features
-  in different places, and pairing them is the move-guess point 6 forbids.
+- **No fallback: a feature that moved is removed plus added** (the first
+  version of point 6). Rejected in revision: "what changed after I edited a
+  parameter" is the main use of `cadx compare`, and a moved part or a
+  widened plate then listed every detected feature twice where ADR 0065
+  showed one `changed` record with the center delta.
+- **Fall back to id pairing for leftover detected records** (chosen,
+  point 6). It can mispair when an edit both renumbers and moves features,
+  but never worse than id pairing, and it reports moves the common way.
 - **Compare detected features in the part frame** (subtract the object's
-  placement), so moving a part keeps its features paired. Deferred: it
-  needs the placement rotation as well as the translation, and a part whose
-  shape and placement both change would still need a rule.
+  placement), so moving a part keeps its features paired geometrically.
+  Deferred: it needs the placement rotation as well as the translation,
+  does not help a widened plate, and the id fallback already covers a move
+  that does not renumber.
 
 ## Success criteria
 
@@ -112,7 +133,10 @@ hole was added and nothing else changed.
 - The same with an added part: the existing parts' detected features pair.
 - A detected hole whose `through` or `depth` changed in place is listed
   under `changed` by its left id, with no `id` field in the record.
-- A detected hole that moved beyond the tolerance is removed plus added.
+- A part moved by 5 mm: its detected holes and faces are under `changed`
+  with left and right centers, none under `added` or `removed`. A widened
+  plate: holes unchanged, moved faces `changed`.
+- A detected feature that moved and was renumbered is removed plus added.
 - Axis compared up to sign; kind and source object must match; each record
   pairs at most once; ties resolve the same way on every run.
 - An authored id pairs by id even with the `feat.auto_` prefix or the
@@ -149,9 +173,39 @@ All success criteria are met; no failure criterion was triggered.
 - **Compatibility.** The 17 tests of `tests/test_compare_runs.py` pass
   unchanged. For authored ids the only output difference is the added empty
   `renumbered`.
-- **Known cost (decision 6).** A part whose placement changes now lists its
-  detected features as removed plus added; under ADR 0065 they kept their
-  ids and showed a changed `center`. The part-frame option above would
-  remove this cost.
 - **Gate.** Fast suite 531 passed, 19 skipped; `ruff check src tests` and
+  `python3 -m mypy` clean.
+
+### Revision: id fallback (point 6)
+
+The first version reported every moved detected feature as removed plus
+added. That was a regression against ADR 0065 for the common edit, a
+parameter that moves a part or resizes it, and point 6 was replaced by the
+two-pass rule on branch `opus/adr-0071-id-fallback`.
+
+- **Tests.** Seven tests in `tests/test_compare_feature_pairing.py` cover
+  the revision; 5 failed before it: a hole moved or resized with its id
+  (now `changed`), a part moved by 5 mm (every hole and face `changed` with
+  only `center`, none added or removed), a widened plate (holes unchanged,
+  the three moved faces `changed`), and the mixed case. The 2 that passed
+  pin limits of pass two: a moved and renumbered hole is still removed plus
+  added, and the fallback needs the same kind and source object. Three
+  tests of the first version had their expectation reversed by this
+  revision and were rewritten: the moved hole and the resized hole (now
+  `changed`), and the flipped planar normal (now given different ids, so it
+  still shows that pass one keeps the normal's sign).
+- **Mixed case.** Holes at x = 10, 30, 50; the edit adds a hole at x = 0
+  that is detected first and moves the others by 5 mm. Pass two pairs
+  hole 1 (x = 10) with the new hole 1 (x = 0), and so on, and reports
+  hole 4 (x = 55) as added. The test asserts this mispairing; it is the
+  result id pairing gave before this ADR.
+- **Real runs.** A three-hole plate with `placement=Location((dx, 0, 0))`,
+  `dx` 0 then 5: nothing added or removed, all 3 holes `changed` in
+  `center` only, all 6 planar faces in `center` and `bbox`. The same plate
+  widened from 80 to 90 mm (centered, so both ends move): holes not listed,
+  the two end faces `changed` in `center` and `bbox`, the four side faces
+  in `area` and `bbox`. The renumbering run above is unchanged.
+- **Gate.** Fast suite 575 passed, 19 skipped; the `kernel` tests of the
+  two compare files, `test_cli_contract.py`, and
+  `test_end_to_end_agent_loop.py` 3 passed; `ruff check src tests` and
   `python3 -m mypy` clean.
