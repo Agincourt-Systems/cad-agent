@@ -189,6 +189,7 @@ def test_malformed_non_finite_and_unhashable_records():
         "e": {"id": "e", "kind": "k", "center": [], "diameter": 5.0},
         "f": {"id": "f", "kind": "k", "center": [True, 2.0, 3.0]},
         "g": {"id": "g", "kind": "k", "center": 4.0},
+        "h": {"id": "h", "kind": ["another", "list"], "center": [1.0, 2.0, 3.0]},
     }
     right = {
         "p": {"id": "p", "kind": ["list", "kind"], "center": [1.0, 2.0, 3.0]},

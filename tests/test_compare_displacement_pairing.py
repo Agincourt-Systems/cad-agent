@@ -389,9 +389,23 @@ def test_group_over_the_size_limit_falls_back_to_the_id_pairing(tmp_path, monkey
     assert features["removed"] == []
 
 
-def test_default_size_limit_bounds_the_assignment_cost():
-    # 1.5 s at 400 and 25 s at 1024 on the reference machine (cubic); the
-    # limit keeps the worst group to a few seconds.
-    from cadx.compare import ASSIGNMENT_SIZE_LIMIT
+def test_600_hole_group_with_a_hole_added_first_pairs_by_displacement(tmp_path):
+    # 601 rows: over the 500 the dense solver was limited to, so before the
+    # sparse solver this group paired by id and every hole was "changed".
+    left = _grid(30, 20)
+    moved = [_hole(0, -50.0)] + _grid(30, 20, dx=2.0, dy=1.0)
+    right = [_hole(n, r["center"][0], r["center"][1]) for n, r in enumerate(moved, start=1)]
+    features = _features(tmp_path, left, right)
 
-    assert 200 < ASSIGNMENT_SIZE_LIMIT <= 600
+    assert features["added"] == [_hid(1)] and features["removed"] == []
+    assert features["renumbered"] == {_hid(n): _hid(n + 1) for n in range(1, 601)}
+
+
+def test_default_size_limit_bounds_the_assignment_cost():
+    # The sparse solver's worst measured group takes about 4 s at 2,500 rows
+    # and 6 s at 3,000 on the reference machine; the dense solver, cubic,
+    # takes 1.5 s at 400 and 25 s at 1,024, so it stays at about 500.
+    from cadx.compare import ASSIGNMENT_SIZE_LIMIT, DENSE_SIZE_LIMIT
+
+    assert 2000 <= ASSIGNMENT_SIZE_LIMIT <= 3000
+    assert 200 < DENSE_SIZE_LIMIT <= 600

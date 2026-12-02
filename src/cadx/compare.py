@@ -10,6 +10,9 @@ README "Comparing runs" section.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from functools import partial
+from heapq import heappop, heappush, heapreplace
 from itertools import product
 from math import floor, frexp, inf, isclose, isfinite
 from pathlib import Path
@@ -497,12 +500,499 @@ def _min_cost_assignment(cost: list[list[int]]) -> list[int]:
     return assignment
 
 
-# The largest assignment problem pass two solves (rows of the square matrix:
-# left records plus right records minus shared ids). The solver is cubic in
-# pure Python: about 1.5 s at 400 rows, 25 s at 1,000, and 200 s at 2,000. A
-# larger group pairs by id, which is the ADR 0071 rule and the same result
-# whenever detection order did not change (ADR 0080 addendum).
-ASSIGNMENT_SIZE_LIMIT = 500
+class _KdTree:
+    """A static k-d tree over integer points (the right records' centers).
+
+    ``members`` index ``points``. Leaves hold at most ``_LEAF`` points, or
+    any number of coincident ones. Used by ``_SparseAssignment`` to find
+    near neighbours and to prove that no far pair can improve the optimum.
+    """
+
+    _LEAF = 8
+
+    def __init__(self, points: list[list[int] | None], members: list[int]) -> None:
+        self.points = points
+        self.low: list[list[int]] = []
+        self.high: list[list[int]] = []
+        self.children: list[tuple[int, int] | None] = []
+        self.leaves: list[list[int]] = []
+        self._build(members)
+
+    def _point(self, member: int) -> list[int]:
+        point = self.points[member]
+        assert point is not None
+        return point
+
+    def _build(self, members: list[int]) -> int:
+        node = len(self.low)
+        coordinates = list(zip(*(self._point(member) for member in members), strict=True))
+        low, high = [min(axis) for axis in coordinates], [max(axis) for axis in coordinates]
+        self.low.append(low)
+        self.high.append(high)
+        self.children.append(None)
+        self.leaves.append(members)
+        axis = max(range(len(low)), key=lambda index: high[index] - low[index])
+        if len(members) > self._LEAF and high[axis] > low[axis]:
+            ordered = sorted(members, key=lambda member: (self._point(member)[axis], member))
+            half = len(ordered) // 2
+            self.leaves[node] = []
+            first = self._build(ordered[:half])
+            self.children[node] = (first, self._build(ordered[half:]))
+        return node
+
+    def floor_distance(self, point: list[int], node: int) -> int:
+        """Exact squared distance from ``point`` to the node's bounding box."""
+
+        total = 0
+        for value, low, high in zip(point, self.low[node], self.high[node], strict=True):
+            gap = low - value if value < low else value - high if value > high else 0
+            total += gap * gap
+        return total
+
+    def nearest(self, point: list[int], count: int, accept: Callable[[int], bool]) -> list[int]:
+        """Up to ``count`` accepted members nearest to ``point`` (ties: lower member)."""
+
+        if count <= 0:
+            return []
+        frontier = [(0, 0)]
+        best: list[tuple[int, int]] = []  # (-squared distance, -member), worst on top
+        while frontier:
+            floor_value, node = heappop(frontier)
+            if len(best) == count and floor_value > -best[0][0]:
+                break
+            children = self.children[node]
+            if children is not None:
+                for child in children:
+                    heappush(frontier, (self.floor_distance(point, child), child))
+                continue
+            for member in self.leaves[node]:
+                if not accept(member):
+                    continue
+                item = (-sum((p - q) ** 2 for p, q in zip(point, self._point(member), strict=True)), -member)
+                if len(best) < count:
+                    heappush(best, item)
+                elif item > best[0]:
+                    heapreplace(best, item)
+        return sorted(-member for _, member in best)
+
+
+class _BudgetExceeded(Exception):
+    """The sparse solver did more work than its budget allows."""
+
+
+class _SparseAssignment:
+    """Pass two (ADR 0080 points 1 to 4) without building the dense matrix.
+
+    The same problem as ``_dense_displacement_pairs``: choose exactly ``k``
+    allowed pairs with the least total cost, where a pair costs
+    ``squared displacement * weight + (1 if the ids differ)``. It is solved
+    as the square assignment of ADR 0080 point 4 with the dummy rows merged
+    into one row node ``R`` of supply ``m - k`` and the dummy columns into
+    one column node ``D`` of capacity ``n - k``, by the Hungarian method
+    (shortest augmenting paths with potentials) over a sparse set of
+    candidate pairs:
+
+    1. Candidates: each record's same-id pair, its ``_NEIGHBOURS`` nearest
+       allowed partners, and the ``_PARTNER_NEIGHBOURS`` allowed records
+       nearest its same-id partner. When every record is paired, the centers
+       are first shifted by the mean displacement (ADR 0080 point 4).
+    2. Pricing: after solving, every allowed pair outside the candidates is
+       checked against the potentials with a k-d tree; a pair whose reduced
+       cost is not positive is added and its row re-solved. When none is
+       left, the potentials prove the assignment optimal over all pairs.
+    3. Uniqueness: the optimum is the only one exactly when the residual
+       graph has no cycle of zero reduced cost; every pair outside the
+       candidates has positive reduced cost, so the candidates suffice.
+
+    ``solve`` returns ``(pairs, unique)``, or ``None`` when the work (arcs
+    relaxed and tree nodes visited) exceeds ``_WORK_LIMIT`` or pricing takes
+    more than ``_PRICING_ROUNDS`` rounds; the caller then decides the group.
+    The work count, not the clock, bounds the time, so the result does not
+    depend on the machine.
+    """
+
+    _NEIGHBOURS = 20
+    _PARTNER_NEIGHBOURS = 6
+    _ADD_PER_ROUND = 2
+    _WORK_LIMIT = 12_000_000
+    _PRICING_ROUNDS = 60
+
+    def __init__(self, lefts: list[dict[str, Any]], rights: list[dict[str, Any]], k: int) -> None:
+        self.lefts, self.rights, self.k = lefts, rights, k
+        n, m = len(lefts), len(rights)
+        self.n, self.m = n, m
+        self.weight = n + m - k + 1  # more than the id mismatches of any assignment
+        raw = [_usable_center(feature) for feature in lefts + rights]
+        scaled = iter(_exact_integers([center for center in raw if center is not None]))
+        centers: list[list[int] | None] = [None if center is None else next(scaled) for center in raw]
+        self.left_centers, self.right_centers = centers[:n], centers[n:]
+        if n == m == k and all(c is not None and len(c) == len(centers[0] or ()) for c in centers):
+            # As in the dense solver: shifting the right centers by the mean
+            # displacement changes every complete assignment's cost by the
+            # same amount, so the optimum and its uniqueness are unchanged,
+            # and a rigidly moved group becomes coincident. Scaled by n.
+            lefts_full = [c for c in self.left_centers if c is not None]
+            rights_full = [c for c in self.right_centers if c is not None]
+            shift = [
+                sum(right_axis) - sum(left_axis)
+                for left_axis, right_axis in zip(zip(*lefts_full, strict=True), zip(*rights_full, strict=True), strict=True)
+            ]
+            self.left_centers = [[n * p + q for p, q in zip(c, shift, strict=True)] for c in lefts_full]
+            self.right_centers = [[n * p for p in c] for c in rights_full]
+        self.shape_keys = [
+            json.dumps([[key, feature[key]] for key in _SHAPE_FACTS if key in feature]) for feature in lefts + rights
+        ]
+        self.shape_cache: dict[tuple[str, str], bool] = {}
+        self.budget = self._WORK_LIMIT
+        trees: dict[int, list[int]] = {}
+        for j, center in enumerate(self.right_centers):
+            if center is not None:
+                trees.setdefault(len(center), []).append(j)
+        self.trees = {length: _KdTree(self.right_centers, members) for length, members in trees.items()}
+        self.edges: list[dict[int, int]] = []
+        self.u: list[int] = []
+        self.v: list[int] = []
+        self.column_of_row: list[int] = []
+        self.row_of_column: list[int] = []
+        self.in_d: dict[int, None] = {}  # rows assigned to D, in insertion order
+        self.of_r: dict[int, None] = {}  # columns assigned to R
+        self.raised: dict[int, None] = dict.fromkeys(range(n))  # rows to price
+
+    def _spend(self, amount: int) -> None:
+        self.budget -= amount
+        if self.budget < 0:
+            raise _BudgetExceeded
+
+    def _same_shape(self, i: int, j: int) -> bool:
+        key = (self.shape_keys[i], self.shape_keys[self.n + j])
+        if key not in self.shape_cache:
+            self.shape_cache[key] = _pair_distance(self.lefts[i], self.rights[j], _SHAPE_FACTS) is not None
+        return self.shape_cache[key]
+
+    def _cost(self, i: int, j: int) -> int:
+        a, b = self.left_centers[i], self.right_centers[j]
+        squared = 0  # a same-id pair without usable centers (ADR 0080 point 3)
+        if a is not None and b is not None and len(a) == len(b):
+            squared = sum((p - q) ** 2 for p, q in zip(a, b, strict=True))
+        return squared * self.weight + (0 if self.lefts[i]["id"] == self.rights[j]["id"] else 1)
+
+    def _candidates(self) -> list[dict[int, int]]:
+        right_of_id = {feature["id"]: j for j, feature in enumerate(self.rights)}
+        edges: list[dict[int, int]] = []
+        for i, feature in enumerate(self.lefts):
+            row: dict[int, int] = {}
+            origins: list[tuple[list[int], int]] = []
+            center = self.left_centers[i]
+            if center is not None:
+                origins.append((center, self._NEIGHBOURS))
+            if feature["id"] in right_of_id:
+                j = right_of_id[feature["id"]]
+                row[j] = self._cost(i, j)
+                partner = self.right_centers[j]
+                if partner is not None and center is not None and len(partner) == len(center):
+                    # Where the record went if detection order held: a
+                    # scaled part moves each record far from its own center.
+                    origins.append((partner, self._PARTNER_NEIGHBOURS))
+            tree = self.trees.get(len(center)) if center is not None else None
+            if tree is not None:
+                for origin, count in origins:
+                    for j in tree.nearest(origin, count, partial(self._same_shape, i)):
+                        row.setdefault(j, self._cost(i, j))
+            self._spend(len(row))
+            edges.append(row)
+        return edges
+
+    def solve(self) -> tuple[list[tuple[str, str]], bool] | None:
+        try:
+            return self._solve()
+        except _BudgetExceeded:
+            return None
+
+    def _solve(self) -> tuple[list[tuple[str, str]], bool] | None:
+        n, m, k = self.n, self.m, self.k
+        self.edges = self._candidates()
+        # Rows 0..n-1 are left records and row n is R; columns 0..m-1 are
+        # right records and column m is D. The reduced cost of an arc is
+        # cost - u[row] - v[column]. Every free arc keeps it >= 0 and every
+        # held arc <= 0 (0 for a left record's arc, which is tight), which
+        # is the optimality condition of the flow.
+        self.u = [0] * (n + 1)
+        self.v = [0] * (m + 1)
+        if m == k:
+            # Without R, each column may start at its cheapest candidate, as
+            # in the dense solver; that shortens the augmenting paths.
+            lowest: dict[int, int] = {}
+            for arcs in self.edges:
+                for j, cost in arcs.items():
+                    if j not in lowest or cost < lowest[j]:
+                        lowest[j] = cost
+            for j, cost in lowest.items():
+                self.v[j] = cost
+        self.column_of_row = [-1] * n
+        self.row_of_column = [-1] * m
+        for row in range(n):
+            self._insert(row)
+        for _ in range(m - k):
+            self._insert(n)
+        for _ in range(self._PRICING_ROUNDS):
+            if not self._price():
+                pairs = [
+                    (self.lefts[i]["id"], self.rights[j]["id"]) for i, j in enumerate(self.column_of_row) if j < m
+                ]
+                return pairs, not self._has_zero_cycle()
+        return None
+
+    def _insert(self, root: int) -> None:
+        """Assign row ``root`` (a left record, or one unit of R) by one shortest augmenting path."""
+
+        n, m, u, v = self.n, self.m, self.u, self.v
+        capacity_d = n - self.k
+        tentative: dict[int, int] = {}
+        previous: dict[int, int] = {}
+        done: dict[int, int] = {}
+        row_distance: dict[int, int] = {}
+        heap: list[tuple[int, int]] = []
+
+        def relax(row: int, distance: int) -> None:
+            if row == n:
+                base = distance - u[n]
+                self._spend(m)
+                for j in range(m):
+                    if j in self.of_r or j in done:
+                        continue
+                    value = base - v[j]
+                    if j not in tentative or value < tentative[j]:
+                        tentative[j], previous[j] = value, n
+                        heappush(heap, (value, j))
+                return
+            base = distance - u[row]
+            own = self.column_of_row[row]
+            arcs = self.edges[row]
+            self._spend(len(arcs) + 1)
+            for j, cost in arcs.items():
+                if j == own or j in done:
+                    continue
+                value = base + cost - v[j]
+                if j not in tentative or value < tentative[j]:
+                    tentative[j], previous[j] = value, row
+                    heappush(heap, (value, j))
+            if capacity_d and own != m and m not in done:
+                value = base - v[m]
+                if m not in tentative or value < tentative[m]:
+                    tentative[m], previous[m] = value, row
+                    heappush(heap, (value, m))
+
+        # Heap nodes are the columns 0..m-1, D (m), and R (m + 1). A row is
+        # reached only through a column it holds, by the reverse of that arc,
+        # whose reduced cost is minus the forward one. R holds several
+        # columns and its arcs to them need not be tight, so it is a heap
+        # node; a left record holds one column and D's arcs stay tight.
+        r_node = m + 1
+        row_distance[root] = 0
+        relax(root, 0)
+        end = -1
+        while heap:
+            distance, node = heappop(heap)
+            if node in done or tentative[node] != distance:
+                continue
+            done[node] = distance
+            if node == r_node:
+                row_distance[n] = distance
+                relax(n, distance)
+                continue
+            if node == m:
+                if len(self.in_d) < capacity_d:
+                    end = node
+                    break
+                for row in list(self.in_d):
+                    if row not in row_distance:
+                        row_distance[row] = distance + u[row] + v[m]
+                        relax(row, row_distance[row])
+                continue
+            owner = self.row_of_column[node]
+            if owner == -1:
+                end = node
+                break
+            if owner == n:
+                value = distance + u[n] + v[node]
+                if n not in row_distance and (r_node not in tentative or value < tentative[r_node]):
+                    tentative[r_node], previous[r_node] = value, node
+                    heappush(heap, (value, r_node))
+            elif owner not in row_distance:
+                row_distance[owner] = distance - (self.edges[owner][node] - u[owner] - v[node])
+                relax(owner, row_distance[owner])
+        # The id pairing is always a feasible assignment among the
+        # candidates, so a free column is always reachable.
+        assert end != -1
+        # Every node at distance d < reach moves its potential by reach - d;
+        # the rest, by 0. Reduced costs then stay >= 0 and the path is tight.
+        reach = done[end]
+        for row, distance in row_distance.items():
+            if distance < reach:
+                u[row] += reach - distance
+                if row < n:
+                    self.raised[row] = None
+        for node, distance in done.items():
+            if node != r_node:
+                v[node] -= reach - distance
+        column = end
+        while True:
+            row = previous[column]
+            if row == n:
+                left_column = previous[r_node] if row != root else -1
+                self.of_r[column] = None
+                self.row_of_column[column] = n
+                if left_column != -1:
+                    del self.of_r[left_column]
+            else:
+                left_column = self.column_of_row[row]
+                self.column_of_row[row] = column
+                if column == m:
+                    self.in_d[row] = None
+                else:
+                    self.row_of_column[column] = row
+                if left_column == m:
+                    del self.in_d[row]
+            if row == root:
+                return
+            column = left_column
+
+    def _price(self) -> bool:
+        """Add every allowed pair outside the candidates whose reduced cost is <= 0.
+
+        Re-solves each row that gained one. Returns whether any was added.
+        """
+
+        u, v, weight, points = self.u, self.v, self.weight, self.right_centers
+        ceilings: dict[int, list[int]] = {}
+        for length, tree in self.trees.items():
+            # The largest column potential under each node; children are
+            # built after their parent, so a reverse scan sees them first.
+            ceiling: list[int] = [0] * len(tree.low)
+            for node in range(len(tree.low) - 1, -1, -1):
+                children = tree.children[node]
+                if children is None:
+                    ceiling[node] = max(v[j] for j in tree.leaves[node])
+                else:
+                    ceiling[node] = max(ceiling[children[0]], ceiling[children[1]])
+            ceilings[length] = ceiling
+            self._spend(len(tree.low))
+        added: list[int] = []
+        # Column potentials only fall after the start and a row potential
+        # only rises in _insert, so a pair priced positive stays positive
+        # until its row potential rises: only those rows are priced again.
+        raised, self.raised = sorted(self.raised), {}
+        for i in raised:
+            center = self.left_centers[i]
+            if center is None or len(center) not in self.trees:
+                continue
+            tree, ceiling = self.trees[len(center)], ceilings[len(center)]
+            # A pair (i, j) outside the candidates costs squared * weight + 1;
+            # it can matter only when that is at most u[i] + v[j].
+            limit = u[i] - 1
+            row = self.edges[i]
+            found: list[tuple[int, int]] = []
+            stack = [0]
+            while stack:
+                node = stack.pop()
+                self._spend(1)
+                if tree.floor_distance(center, node) * weight > limit + ceiling[node]:
+                    continue
+                children = tree.children[node]
+                if children is not None:
+                    stack.extend(children)
+                    continue
+                for j in tree.leaves[node]:
+                    # Outside the candidates the ids differ (the same-id
+                    # pair is always a candidate), so the cost is
+                    # squared * weight + 1, as in _cost.
+                    point = points[j]
+                    assert point is not None
+                    reduced = sum((p - q) ** 2 for p, q in zip(center, point, strict=True)) * weight - limit - v[j]
+                    if reduced <= 0 and j not in row and self._same_shape(i, j):
+                        found.append((reduced, j))
+            if found:
+                for _, j in sorted(found)[: self._ADD_PER_ROUND]:
+                    row[j] = self._cost(i, j)
+                added.append(i)
+                if len(found) > self._ADD_PER_ROUND:
+                    self.raised[i] = None  # the rest are priced again next round
+        for i in added:
+            row = self.edges[i]
+            lowest = min(cost - v[j] for j, cost in row.items())
+            if self.n > self.k:
+                lowest = min(lowest, -v[self.m])
+            if lowest < u[i]:
+                u[i] = lowest
+                own = self.column_of_row[i]
+                if own == self.m:
+                    del self.in_d[i]
+                elif own != -1:
+                    self.row_of_column[own] = -1
+                self.column_of_row[i] = -1
+        for i in added:
+            if self.column_of_row[i] == -1:
+                self._insert(i)
+        return bool(added)
+
+    def _has_zero_cycle(self) -> bool:
+        """Whether the residual graph has a cycle of arcs with reduced cost 0.
+
+        Nodes: rows 0..n (n is R), then columns n+1..n+1+m (the last is D).
+        A row points to each column it could take at reduced cost 0; a
+        column points back to the row(s) holding it.
+        """
+
+        n, m, u, v = self.n, self.m, self.u, self.v
+        column_node = n + 1
+        arcs: list[list[int]] = [[] for _ in range(n + m + 2)]
+        for i, row in enumerate(self.edges):
+            own = self.column_of_row[i]
+            arcs[i] = [column_node + j for j, cost in row.items() if j != own and cost - u[i] - v[j] == 0]
+            if n > self.k and own != m and -u[i] - v[m] == 0:
+                arcs[i].append(column_node + m)
+        if m > self.k:
+            arcs[n] = [column_node + j for j in range(m) if j not in self.of_r and -u[n] - v[j] == 0]
+        # The reverse of a held arc, where its reduced cost is 0 too.
+        for j, owner in enumerate(self.row_of_column):
+            held = -u[n] - v[j] if owner == n else self.edges[owner][j] - u[owner] - v[j]
+            arcs[column_node + j] = [owner] if held == 0 else []
+        arcs[column_node + m] = [row for row in self.in_d if -u[row] - v[m] == 0]
+        # Iterative depth-first search: a grey node reached again closes a cycle.
+        state = [0] * len(arcs)  # 0 white, 1 grey, 2 black
+        for start in range(len(arcs)):
+            if state[start]:
+                continue
+            state[start] = 1
+            stack = [(start, iter(arcs[start]))]
+            while stack:
+                node, successors = stack[-1]
+                for successor in successors:
+                    if state[successor] == 1:
+                        return True
+                    if state[successor] == 0:
+                        state[successor] = 1
+                        stack.append((successor, iter(arcs[successor])))
+                        break
+                else:
+                    state[node] = 2
+                    stack.pop()
+        return False
+
+
+# The largest group pass two solves, counted as rows of the square
+# assignment (left records plus right records minus shared ids). A larger
+# group pairs by id, which is the ADR 0071 rule and the same result whenever
+# detection order did not change. The worst measured group (a widened plate)
+# takes about 4 s at 2,500 rows and 6 s at 3,000 (ADR 0080, addendum on
+# pairing cost).
+ASSIGNMENT_SIZE_LIMIT = 2500
+
+# The dense solver below is cubic in pure Python (about 1.5 s at 400 rows,
+# 25 s at 1,000). It decides the groups up to this size whose optimum is not
+# unique, so that the remaining ties resolve exactly as before the sparse
+# solver existed.
+DENSE_SIZE_LIMIT = 500
 
 
 def _group_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -512,6 +1002,12 @@ def _group_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str
     pairs and same-shape pairs with usable centers, with the least total
     squared center displacement and then the most same-id pairs (ADR 0080
     points 1 to 4). A group over ``ASSIGNMENT_SIZE_LIMIT`` pairs by id alone.
+
+    The sparse solver finds the optimum and says whether it is the only one.
+    When it is, every exact solver returns it. When it is not, a group up to
+    ``DENSE_SIZE_LIMIT`` is solved again by the dense solver, whose scan
+    order has always broken such ties; a larger group keeps the sparse
+    solver's choice, or pairs by id if that solver gave up.
     """
 
     shared_ids = {feature["id"] for feature in lefts} & {feature["id"] for feature in rights}
@@ -519,8 +1015,21 @@ def _group_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str
     if not k:
         return []
     n, m = len(lefts), len(rights)
+    id_pairs = [(feature_id, feature_id) for feature_id in sorted(shared_ids)]
     if n + m - k > ASSIGNMENT_SIZE_LIMIT:
-        return [(feature_id, feature_id) for feature_id in sorted(shared_ids)]
+        return id_pairs
+    sparse = _SparseAssignment(lefts, rights, k).solve()
+    if sparse is not None and sparse[1]:
+        return sparse[0]
+    if n + m - k <= DENSE_SIZE_LIMIT:
+        return _dense_displacement_pairs(lefts, rights, k)
+    return sparse[0] if sparse is not None else id_pairs
+
+
+def _dense_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str, Any]], k: int) -> list[tuple[str, str]]:
+    """Pass two by the dense assignment of ADR 0080 point 4: O(N^2) memory, O(N^3) time."""
+
+    n, m = len(lefts), len(rights)
     raw = [_usable_center(feature) for feature in lefts + rights]
     scaled = iter(_exact_integers([center for center in raw if center is not None]))
     centers: list[list[int] | None] = [None if center is None else next(scaled) for center in raw]

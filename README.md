@@ -321,12 +321,17 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   nearest old one, can be read as the shorter move; a pattern moved by exactly
   its pitch pairs its coincident features geometrically (one removed, one
   added); a rotation is not modelled. The pass is an exact assignment,
-  O(N³) in the group size: 0.6 to 3 s for a 500-feature group. The
-  geometric pass looks candidates up in a hash grid, so its cost grows
-  about linearly: 0.1 s at 500 features and 0.3 s at 2,000. A group whose assignment would have
-  more than 500 rows (left records plus right records minus the ids in both
-  runs) is paired by id instead, as before ADR 0080, so the cost stays
-  bounded; the result is the same unless the edit renumbered that group.
+  solved over near pairs and proved optimal over all pairs. In the worst
+  of five measured edits (rigid move, widened plate, hole added with a
+  small or a 1.3-pitch move, random scatter) a group takes 0.4 s at 500
+  features and 3.5 s at 2,000, and would take 25 s at 8,000; the geometric
+  pass looks candidates up in a hash grid and adds 0.05 s at 500 features
+  and 0.2 s at 2,000. A group whose assignment would have more than 2,500
+  rows (left records plus right records minus the ids in both runs), or
+  more than 500 rows and a solution that needs more than a fixed amount of
+  work (about 5 s), is paired by id instead, as before ADR 0080, so the
+  cost stays bounded; the result is the same unless the edit renumbered
+  that group.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
