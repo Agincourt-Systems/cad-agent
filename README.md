@@ -343,6 +343,10 @@ error at its first evaluation (exit 1, with a traceback on stderr).
   record adds `fallback_reason` and `objects_without_step`.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
 - `stability` — the projected center of mass lies inside a support polygon.
+  Each `support` point must be two finite numbers `[x, y]`, and `min_margin`,
+  `com_height`, and `min_tip_angle_deg` must be finite; anything else, or an
+  empty `support` list (no support polygon), fails the check with an `error`
+  naming the field. A record never holds `Infinity` or `NaN`.
 - `view_cone` — targets lie inside a field-of-view cone (apex point, `axis`
   direction, `half_angle_deg`), with an optional unobstructed-sightline check.
   Each target object is tested by its bounding-box corners **and** center (all

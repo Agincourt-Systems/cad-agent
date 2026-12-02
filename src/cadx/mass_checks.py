@@ -6,11 +6,53 @@ checks only judge the values recorded in ``spatial.json``.
 
 from __future__ import annotations
 
-from math import atan2, degrees, sqrt
+from collections.abc import Iterable, Mapping
+from math import atan2, degrees, isfinite, sqrt
+from numbers import Real
 from typing import Any
 
 from cadx.check_refs import resolve_dimension
 from cadx.shared import point_segment_distance
+
+
+def _finite_number(value: Any, name: str) -> float:
+    """Return a scalar check input as a float, or raise ``ValueError`` naming it.
+
+    A record must hold only finite numbers, since agents parse ``checks.json``
+    with strict JSON parsers (LOG 2026-12-01, C2). Requirement validation
+    (ADR 0060) accepts YAML ``.inf`` and ``.nan`` as numbers, so this rejects
+    them, and also booleans and non-numbers when a check is built in code.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
+    if not isfinite(value):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
+    return float(value)
+
+
+def _support_point(value: Any, name: str) -> list[float]:
+    """Return one support point as ``[x, y]`` floats, or raise ``ValueError``.
+
+    The ADR 0072 rule for a 2D point: exactly two finite real numbers. A third
+    component (a z) would otherwise be ignored and a string coerced by
+    ``float``.
+    """
+
+    def reject(reason: str) -> ValueError:
+        return ValueError(f"{name} must be 2 finite numbers [x, y]: {reason}; got {value!r}")
+
+    if not isinstance(value, Iterable) or isinstance(value, (str, bytes, Mapping)):
+        raise reject("not a sequence")
+    components = list(value)
+    if len(components) != 2:
+        raise reject(f"{len(components)} components")
+    for component in components:
+        if isinstance(component, bool) or not isinstance(component, Real):
+            raise reject(f"{component!r} is not a number")
+        if not isfinite(component):
+            raise reject(f"{component!r} is not finite")
+    return [float(components[0]), float(components[1])]
 
 
 def _resolve_center_of_mass(spatial: dict[str, Any], target: str) -> tuple[list[float] | None, str | None]:
@@ -42,8 +84,9 @@ def _resolve_center_of_mass(spatial: dict[str, Any], target: str) -> tuple[list[
 def check_center_of_mass(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
     """Assert a center of mass against a target point or an axis-aligned region."""
 
-    observed, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     tolerance = check.get("tolerance", 0)
+    _finite_number(tolerance, "center_of_mass tolerance")
+    observed, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     if error is not None:
         return {"id": check["id"], "type": "center_of_mass", "status": "fail", "error": error, "tolerance": tolerance}
     assert observed is not None  # _resolve_center_of_mass returns exactly one of (value, error)
@@ -115,10 +158,9 @@ def _signed_margin(point: list[float], polygon: list[list[float]]) -> float:
 
     A degenerate support (a single point or a line) cannot contain a projected
     center of mass, so the margin is the negative distance to it (always unstable).
+    ``polygon`` must not be empty; :func:`check_stability` fails that case first.
     """
 
-    if not polygon:
-        return float("-inf")
     if len(polygon) == 1:
         return -sqrt((point[0] - polygon[0][0]) ** 2 + (point[1] - polygon[0][1]) ** 2)
     if len(polygon) == 2:
@@ -139,15 +181,38 @@ def check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str,
     gated with ``min_tip_angle_deg``.
     """
 
+    support = [_support_point(point, f"stability support[{index}]") for index, point in enumerate(check["support"])]
+    min_margin = _finite_number(check.get("min_margin", 0.0), "stability min_margin")
+    com_height = check.get("com_height")
+    if com_height is not None:
+        com_height = _finite_number(com_height, "stability com_height")
+    if "min_tip_angle_deg" in check:
+        _finite_number(check["min_tip_angle_deg"], "stability min_tip_angle_deg")
+
     observed_com, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     if error is not None:
         return {"id": check["id"], "type": "stability", "status": "fail", "error": error}
     assert observed_com is not None  # _resolve_center_of_mass returns exactly one of (value, error)
 
     point = [observed_com[0], observed_com[1]]
-    hull = _convex_hull(check["support"])
+    if not support:
+        # _signed_margin would give -inf, which strict JSON parsers reject.
+        return {
+            "id": check["id"],
+            "type": "stability",
+            "status": "fail",
+            "observed": point,
+            "support": [],
+            "error": "'support' lists no points, so there is no support polygon",
+        }
+    hull = _convex_hull(support)
     margin = _signed_margin(point, hull)
-    passed = margin >= float(check.get("min_margin", 0.0))
+    if not isfinite(margin):
+        # Finite coordinates near the float limit can overflow the distance.
+        raise ValueError(
+            f"stability margin is not finite ({margin!r}); support or center of mass coordinates are too large"
+        )
+    passed = margin >= min_margin
 
     result: dict[str, Any] = {
         "id": check["id"],
@@ -156,9 +221,8 @@ def check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str,
         "margin": margin,
         "support": hull,
     }
-    com_height = check.get("com_height")
-    if com_height is not None and float(com_height) > 0:
-        tip_angle_deg = degrees(atan2(margin, float(com_height)))
+    if com_height is not None and com_height > 0:
+        tip_angle_deg = degrees(atan2(margin, com_height))
         result["tip_angle_deg"] = tip_angle_deg
         if "min_tip_angle_deg" in check:
             passed = passed and tip_angle_deg >= float(check["min_tip_angle_deg"])
