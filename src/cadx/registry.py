@@ -363,6 +363,9 @@ def publish_sheet_metal(
             "layer": layer,
             "bend_lines": part.bend_lines,
             "bends": part.bends,
+            # ADR 0082: advisory records (unusual k-factor) for the run's
+            # warnings; a hand-built part may lack the attribute.
+            "warnings": list(getattr(part, "warnings", None) or []),
         },
     }
     if mate is not None:

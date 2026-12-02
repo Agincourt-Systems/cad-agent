@@ -211,7 +211,8 @@ def test_cli_compare_bad_vector_is_exit_2_json_error_without_traceback(tmp_path)
 
 def test_placement_position_accepts_every_valid_form():
     assert placement_position(None) is None
-    assert placement_position({"orientation": [0, 0, 0]}) is None
+    # A mapping without "position" is an error since ADR 0081
+    # (tests/test_placement_interpretation.py).
     assert placement_position([1, 2, 3]) == [1.0, 2.0, 3.0]
     assert placement_position({"position": (1, 2, 3)}) == [1.0, 2.0, 3.0]
     assert placement_position(_LocationLike(_VectorLike(1, 2, 3))) == [1.0, 2.0, 3.0]

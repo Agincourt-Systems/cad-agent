@@ -602,13 +602,21 @@ blank volume; it is `t * width * (sum(flanges) + sum(radians(angle) *
 degree corner now moves the next leg outward by `(0.5 - k_factor) * t` along
 both axes (0.18 mm for t = 3, k = 0.44), while the flat pattern and
 `bends.json` are unchanged. A bend is rejected unless `0 < angle_deg <= 180`,
-`inside_radius >= 0`, `inside_radius + k_factor * t >= 0`, and the outside arc
+`inside_radius >= 0`, `0 <= k_factor <= 1`, and the outside arc
 `(inside_radius + t) * radians(angle_deg)` is at least 1e-4 mm (the kernel
 cannot build a shorter one); the `ValueError` names the bend index and, for a
 short arc, the smallest angle that works. An inside radius of 0 is a sharp
 inside corner, and a 180 degree bend at radius 0 is a closed hem. A chain whose
 legs overlap after folding, or whose folded solid is otherwise not valid,
 raises `ValueError` instead of exporting a broken solid (ADR 0064, ADR 0075).
+
+The k-factor is the neutral axis position as a fraction of the thickness,
+measured from the inside face, so it lies between 0 and 1 (ADR 0082). A value
+above 1 is usually a percentage (44 for 0.44) or the neutral-axis offset in mm
+(1.32 for 0.44 on 3 mm stock); the error gives both conversions. A value above
+0.5 is accepted with a `k_factor_unusual` warning in `diagnostics.json`
+(also on `SheetMetalPart.warnings`): air bending gives about 0.3 to 0.5, and
+a DIN 6935 correction factor is twice this k-factor (DIN 0.8 is 0.4 here).
 
 **Coordinate frames.** The flat pattern is width-centred (`x in [0, developed]`,
 `y in [-width/2, +width/2]`). The folded solid puts the base flange's lower fibre
@@ -641,6 +649,18 @@ bounding box fails the run (`status: "error"`, exit 1) with a `ValueError`
 in `diagnostics.json` `errors` that names the part and field. A bad mate
 frame gives a `mate_failed` warning naming them and leaves the part
 unplaced, like every other mate failure.
+
+A placement must be one of three forms (ADR 0081): a build123d `Location`
+(`Pos(x, y, z)`, `Location((x, y, z), (rx, ry, rz))`); a
+`{"position": [x, y, z], "orientation": [rx, ry, rz]}` mapping with
+`orientation` optional and no other key; or an `[x, y, z]` list or tuple.
+A build123d shape takes only a `Location`; the mapping and sequence forms
+place synthetic dict publications. Any other placement (`placement=5`,
+`{"pos": ...}`, `{"position": ..., "rotation": ...}`), a sequence on a
+shape, or a `Location` that `located()` rejects fails the run with a
+`ValueError` naming the part and the value, and suggests the meant key for
+an unknown mapping key. An empty shape with a placement is accepted
+unchanged.
 
 Mates resolve to ordinary placements (chains allowed, any publish order), the
 declared relationship is recorded on the spatial object, and cross-part checks
