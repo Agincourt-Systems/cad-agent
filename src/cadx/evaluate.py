@@ -16,7 +16,7 @@ from typing import Any, cast
 import yaml
 
 from cadx.dfm import RULES, evaluate_manufacturability
-from cadx.files import read_json, write_json, write_yaml
+from cadx.files import RequirementsFileError, load_requirements, read_json, write_json, write_yaml
 from cadx.shared import object_index, point_segment_distance, resolve_export_path
 
 
@@ -1532,6 +1532,14 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
     ),
 }
 
+# Top-level keys of a requirements file (ADR 0069). Only ``checks`` is read;
+# ``intent`` and ``assumptions`` are documented in the design spec and are not
+# interpreted. Every comparison is in millimeters with no conversion, so a file
+# that states another unit would be judged in the wrong one.
+_REQUIREMENTS_SCHEMA = _Schema(
+    optional={"checks": "list?", "units": ("mm",), "intent": "any", "assumptions": "any"},
+)
+
 
 def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
     """Return why ``value`` does not match ``kind``, or ``None`` if it does."""
@@ -1653,6 +1661,27 @@ def _validate_check(check: Any, nested: bool = False) -> str | None:
     body = {key: value for key, value in check.items() if key not in ("id", "type")}
     problems = _schema_problems(body, schema, str(check["type"]))
     return "; ".join(problems) if problems else None
+
+
+def _load_checks(requirements_path: Path) -> list[Any]:
+    """Load a requirements file and return its checks (ADR 0069).
+
+    Raises :class:`RequirementsFileError` naming the path and every problem
+    when the file cannot be loaded, has a top-level key outside
+    ``_REQUIREMENTS_SCHEMA``, or defines no checks. The entries themselves
+    are not judged here; each is validated in :func:`_evaluate_check`.
+    """
+
+    requirements = load_requirements(requirements_path)
+    problems = _schema_problems(requirements, _REQUIREMENTS_SCHEMA, "a requirements file")
+    checks = requirements.get("checks")
+    if checks is None or checks == []:
+        # A gate that checks nothing must never report a pass. Any other
+        # non-list value is already reported as "must be a list".
+        problems.append("it defines no checks")
+    if problems:
+        raise RequirementsFileError(f"requirements file {requirements_path}: {'; '.join(problems)}")
+    return cast(list[Any], checks)
 
 
 def _evaluate_check(
@@ -1826,29 +1855,38 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
     A focused, read-mostly view that runs each parametric sweep and reports the
     aggregate verdicts without rewriting ``checks.json`` (which ``evaluate``
     owns).
+
+    Raises :class:`RequirementsFileError` for a file :func:`_load_checks`
+    rejects, or one with no ``parametric`` check: a sweep that ran nothing
+    must not pass (ADR 0069).
     """
 
-    requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8")) or {}
-    # A parametric check reads each set's own spatial.json, never the base
-    # run's, so no spatial facts are loaded here.
-    sweeps = [
-        _evaluate_check({}, check, run_dir, timeout, position)
-        for position, check in enumerate(requirements.get("checks") or [])
+    parametric = [
+        (position, check)
+        for position, check in enumerate(_load_checks(requirements_path))
         if isinstance(check, dict) and check.get("type") == "parametric"
     ]
+    if not parametric:
+        raise RequirementsFileError(
+            f"requirements file {requirements_path} defines no parametric checks; cadx sweep has nothing to run"
+        )
+    # A parametric check reads each set's own spatial.json, never the base
+    # run's, so no spatial facts are loaded here.
+    sweeps = [_evaluate_check({}, check, run_dir, timeout, position) for position, check in parametric]
     failed = [sweep["id"] for sweep in sweeps if sweep["status"] != "pass"]
     return {"status": "pass" if not failed else "fail", "sweeps": sweeps, "failed": failed}
 
 
 def evaluate_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> dict[str, Any]:
-    """Evaluate ``requirements.yaml`` against a run's spatial facts."""
+    """Evaluate ``requirements.yaml`` against a run's spatial facts.
+
+    Raises :class:`RequirementsFileError` (a ``ValueError``) before anything
+    is written when :func:`_load_checks` rejects the file (ADR 0069).
+    """
 
     spatial = read_json(run_dir / "spatial.json")
-    requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8")) or {}
-    results = [
-        _evaluate_check(spatial, check, run_dir, timeout, position)
-        for position, check in enumerate(requirements.get("checks") or [])
-    ]
+    checks = _load_checks(requirements_path)
+    results = [_evaluate_check(spatial, check, run_dir, timeout, position) for position, check in enumerate(checks)]
     failed = [result["id"] for result in results if result["status"] != "pass"]
 
     payload = {

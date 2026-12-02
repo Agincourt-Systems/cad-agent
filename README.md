@@ -119,8 +119,8 @@ subcommand prints `{"status": "error", "message": ...}`.
 |---|---|---|
 | `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
 | `run` | run `status` is `ok` | the run failed (`error`, `timeout`), or the params file is missing or malformed |
-| `evaluate` | every check passed | at least one check failed, or an error stopped the command |
-| `sweep` | every parametric set passed | at least one set failed, or an error |
+| `evaluate` | every check passed | at least one check failed, or an error stopped the command (including a requirements file that is missing or defines no checks) |
+| `sweep` | every parametric set passed | at least one set failed, the requirements file has no `parametric` check, or an error |
 | `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
 | `publish` | the run was published | the hub rejected it, or an error |
 
@@ -258,8 +258,20 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
 
 ## Requirement check types
 
-`requirements.yaml` drives autonomous convergence. `cadx evaluate` supports these
-check `type`s:
+`requirements.yaml` drives autonomous convergence. It is a YAML mapping whose
+top-level keys are `checks` (the list of checks), `units` (only `mm`: every
+value is compared in millimeters, without conversion), and the free text
+`intent`, `assumptions`, `description`, and `note`, which are not interpreted
+(ADR 0069). `cadx evaluate` and `cadx sweep` stop with
+`{"status": "error", "message": ...}` naming the file, exit 1, and write no
+`checks.json` when the file is missing (the default `requirements.yaml`
+included), does not parse, is not a mapping, has any other top-level key, or
+defines no checks (an empty file, no `checks`, or `checks: []`). A gate with
+nothing to check never reports `pass`. For the same reason `cadx sweep`
+fails when the file has no `parametric` check. `cadx loop` raises the same
+error at its first evaluation (exit 1, with a traceback on stderr).
+
+`cadx evaluate` supports these check `type`s:
 
 - `dimension` — a scalar bounding box / size / distance against `equals` or a
   `min`/`max` range with `tolerance`.

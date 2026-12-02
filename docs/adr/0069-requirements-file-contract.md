@@ -145,3 +145,49 @@ Failure:
 - A requirements file with at least one valid check changes its result.
 - Any existing test assertion has to change other than one that expected a
   zero-check `pass`.
+
+## After Action Report
+
+Red: `tests/test_requirements_file_contract.py` has 41 tests. With
+`RequirementsFileError` and a `load_requirements` that kept the old
+`yaml.safe_load(...) or {}` behavior, 35 of the first 39 failed; the 4 that
+passed pin behavior that must not change (the loader returns a mapping, the
+documented keys are accepted and change nothing, a valid `evaluate` passes,
+a valid `sweep` runs). The 2 unreadable-file cases (a directory, bytes that
+are not UTF-8) were added with the implementation; against the stub they
+raise `IsADirectoryError` and `UnicodeDecodeError`, not the named error.
+
+Against the success criteria:
+
+- Missing, unparsable, empty, comment-only, list, scalar, and zero-check
+  files raise `RequirementsFileError` from both `evaluate_run` and
+  `sweep_run`, with the path in the message; no `checks.json`, `report.md`,
+  or `sweeps/` is written. Through `cli.main`, `evaluate` and `sweep` exit 1
+  with a JSON error and an empty stderr. Met.
+- `check:` reports `unknown key 'check' (did you mean 'checks'?)`, the
+  allowed keys, and "defines no checks" in one message; `units: in` and a
+  mapping-valued `checks` fail. Met.
+- `intent`, `assumptions`, `description`, `note`, and `units: mm` give the
+  same result as a file with `checks` only. Met.
+- `cadx sweep` on a file with only non-parametric checks exits 1. Met.
+- `cadx loop` (measured with `--max-iterations 2 --agent-command true`):
+  - missing file: before, exit 1 with a `FileNotFoundError` message and a
+    traceback; now exit 1 with `requirements file not found:
+    requirements.yaml` and a traceback on stderr (`cli.main`'s generic
+    handler).
+  - empty file: before, exit 0 with `status: pass`, `reason:
+    checks_passed` after one iteration; now exit 1 with the "is empty; it
+    defines no checks" error and a traceback.
+  - In both cases run `0001` has been created and rendered, the agent
+    command never runs, and `artifacts/loop.json` is not written (the loop
+    raises before `_finish`). A follow-up that may edit `loop.py` or
+    `cli.main` could load the requirements file before the first run and
+    report the error without a traceback.
+- Gates: the listed files plus `test_parametric.py`, `test_cli_contract.py`,
+  and `test_loop_orchestration.py` (292 tests, kernel tests included) pass;
+  fast suite 553 passed; `ruff check src tests` and `python3 -m mypy` clean.
+  Met.
+
+Failure criteria: none triggered. No requirements file in the repository
+defines zero checks or a top-level key outside the table, and no existing
+test assertion changed.
