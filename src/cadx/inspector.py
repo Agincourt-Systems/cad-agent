@@ -399,24 +399,34 @@ def _same_axis_line(cyl_a: dict[str, Any], cyl_b: dict[str, Any]) -> bool:
 def _bend_arc_flags(partial_cylinders: list[dict[str, Any]], bend_radii: list[float]) -> list[bool]:
     """Mark partial cylinders that are bend-region arcs, not slot ends (D-023).
 
-    A folded bend region (ADR 0034) is a swept annular sector whose inner face
-    (radius ``rho - t/2``) and outer face (``rho + t/2``) are two partial cylinders
-    that are **concentric** (share one axis line, :func:`_same_axis_line`) but have
-    **different radii**. A real obround slot's two ends have EQUAL radii on
-    displaced axes, so they never form such a pair. A partial cylinder is therefore
-    a bend arc when some other partial cylinder is concentric with it at a
-    different radius.
+    A folded bend region is an annular sector whose inner face (radius
+    ``inside_radius``, ADR 0075) and outer face (``inside_radius + t``) are two
+    partial cylinders that are **concentric** (share one axis line,
+    :func:`_same_axis_line`) but have **different radii**. A real obround slot's
+    two ends have EQUAL radii on displaced axes, so they never form such a pair.
+    A partial cylinder is therefore a bend arc when some other partial cylinder
+    is concentric with it at a different radius.
 
     The pair is additionally corroborated against the part's published bend table:
     with the measured wall thickness ``t = |r_outer - r_inner|`` (the arc pair spans
     exactly one wall), the inner radius must fall within ``0.5*t`` of some bend's
-    ``inside_radius`` (because ``r_inner = inside_radius + (k - 0.5)*t`` for a
-    k-factor in ``[0, 1]``). This ties suppression to the bend features and derives
-    thickness from the geometry itself, so no external thickness is needed here.
+    ``inside_radius``. The margin dates from the model before ADR 0075, whose
+    inner radius was ``inside_radius + (k - 0.5)*t``; the radii are now equal.
+    This ties suppression to the bend features and derives thickness from the
+    geometry itself, so no external thickness is needed here.
+
+    A bend with ``inside_radius`` 0 has no inner face, only the outer arc, so
+    it forms no pair. On a part that publishes such a bend, a **convex** partial
+    cylinder is that outer arc: a slot end is always concave (the material
+    surrounds it), so this never hides a real slot.
     """
 
     flags = [False] * len(partial_cylinders)
+    has_sharp_bend = any(bend_radius <= 1e-3 for bend_radius in bend_radii)
     for i, cyl in enumerate(partial_cylinders):
+        if has_sharp_bend and cyl["convex"]:
+            flags[i] = True
+            continue
         for j, other in enumerate(partial_cylinders):
             if i == j:
                 continue
@@ -586,6 +596,8 @@ def _detected_topology_features(
                     "axis_index": axis_index,
                     "radius": radius,
                     "through": extent > 1e-5,
+                    # Tells a sharp bend's outer arc from a slot end.
+                    "convex": _is_convex(face, axis),
                 }
             )
 
