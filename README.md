@@ -365,6 +365,10 @@ comparing something:
 - A `manufacturability` check that names an unknown rule fails, and so does a
   `stability` check that sets `min_tip_angle_deg` without a positive
   `com_height`.
+- A `spatial.json` whose `objects` or `features` is present but not a list
+  (for example `null`) fails each check that reads it with the error
+  `spatial.json has no object list: 'objects' is null` (or the feature
+  equivalent). A missing key means nothing was published.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
   failure) fails the check; it is not counted as "no overlap".
 - `report.md` prints the `error` of each failed check.

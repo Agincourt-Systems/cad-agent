@@ -64,6 +64,39 @@ def _numeric_status(observed: float, check: dict[str, Any]) -> bool:
     return True
 
 
+class SpatialFactsError(Exception):
+    """``spatial.json`` has an object or feature list that is not a list.
+
+    Deliberately not a ``ValueError``: the target and point resolvers catch
+    ``ValueError`` to report a bad reference, and this error must reach
+    :func:`_evaluate_check` with its own message.
+    """
+
+
+_LIST_NOUNS = {"objects": "object", "features": "feature"}
+
+
+def _spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
+    """Return ``spatial[key]`` (``"objects"`` or ``"features"``).
+
+    A missing key is an empty list (nothing published). Any other non-list
+    value raises :class:`SpatialFactsError` naming ``spatial.json``.
+    """
+
+    value = spatial.get(key, [])
+    if not isinstance(value, list):
+        shown = "null" if value is None else type(value).__name__
+        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {shown}")
+    return value
+
+
+def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """:func:`cadx.shared.object_index` after checking the object list."""
+
+    _spatial_list(spatial, "objects")
+    return object_index(spatial)
+
+
 def _resolve_dimension(spatial: dict[str, Any], target: str) -> Any:
     """Resolve target paths such as ``obj.plate.bbox.size.x``.
 
@@ -76,7 +109,7 @@ def _resolve_dimension(spatial: dict[str, Any], target: str) -> Any:
     if len(parts) < 3 or parts[0] != "obj":
         raise ValueError(f"unsupported dimension target {target!r}")
 
-    objects = object_index(spatial)
+    objects = _object_index(spatial)
     current: Any = objects[parts[1]]
     for part in parts[2:]:
         if isinstance(current, list) and part in AXIS_INDEX:
@@ -219,7 +252,7 @@ def _check_clearance(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     """
 
     left_ref, right_ref = check["between"]
-    objects = object_index(spatial)
+    objects = _object_index(spatial)
     problems = []
     for ref in (left_ref, right_ref):
         try:
@@ -356,7 +389,7 @@ def _feature_selector(check: dict[str, Any]) -> dict[str, Any]:
 def _select_features(spatial: dict[str, Any], selector: dict[str, Any]) -> list[dict[str, Any]]:
     """Return every feature matching ``selector``; no match is an empty list."""
 
-    features = spatial.get("features", [])
+    features = _spatial_list(spatial, "features")
     if "id" in selector:
         return [feature for feature in features if feature.get("id") == selector["id"]]
     kind = selector.get("kind")
@@ -582,10 +615,10 @@ def _interference_objects(
     ``feature_alignment``).
     """
 
-    objects = spatial.get("objects", [])
+    objects = _spatial_list(spatial, "objects")
     if "between" not in check:
         return objects, None
-    index = object_index(spatial)
+    index = _object_index(spatial)
     selected: list[dict[str, Any]] = []
     for ref in check["between"]:
         try:
@@ -624,8 +657,7 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
             "overlaps": [],
             "tolerance": tolerance,
         }
-    # Not None once error is None, except for a spatial.json whose "objects" is
-    # null, which fails below exactly as before this annotation.
+    # _interference_objects returns exactly one of (objects, error).
     selected = cast(list[dict[str, Any]], selected)
     fallback_reason = None
     try:
@@ -880,7 +912,7 @@ def _check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | 
             label = _label_from_ref(ref)
         except (ValueError, AttributeError):
             label = None
-        if label is None or label not in object_index(spatial or {}):
+        if label is None or label not in _object_index(spatial or {}):
             return {
                 "id": check["id"],
                 "type": "bend",
@@ -1152,7 +1184,7 @@ def _resolve_point(spatial: dict[str, Any], spec: Any) -> tuple[list[float] | No
         # "center" must be empty or exactly "bbox".
         parts = spec.split(".")
         if len(parts) >= 2 and parts[0] == "obj" and parts[-1] == "center" and parts[2:-1] in ([], ["bbox"]):
-            obj = object_index(spatial).get(parts[1])
+            obj = _object_index(spatial).get(parts[1])
             if obj is None:
                 return None, f"no object {spec!r}"
             bbox = obj.get("bbox")
@@ -1264,7 +1296,7 @@ def _view_cone_target_points(
     if isinstance(target, str):
         if not target.startswith("obj."):
             return None, f"unsupported target {target!r}; expected obj.<label> or a point"
-        obj = object_index(spatial).get(target.split(".", 1)[1])
+        obj = _object_index(spatial).get(target.split(".", 1)[1])
         if obj is None:
             return None, f"no object {target!r}"
         bbox = obj.get("bbox")
@@ -1320,7 +1352,7 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     for occluder in check.get("occluders", []) or []:
         if not isinstance(occluder, str) or not occluder.startswith("obj."):
             return _view_cone_error(check, f"unsupported occluder {occluder!r}; expected obj.<label>")
-        obj = object_index(spatial).get(occluder.split(".", 1)[1])
+        obj = _object_index(spatial).get(occluder.split(".", 1)[1])
         if obj is None:
             return _view_cone_error(check, f"no occluder object {occluder!r}")
         bbox = obj.get("bbox")
@@ -1750,6 +1782,9 @@ def _evaluate_check(
         return _dispatch_check(spatial, check, run_dir, timeout)
     except UnsupportedCheckType:
         raise
+    except SpatialFactsError as exc:
+        # The message already names spatial.json; the generic prefix would hide it.
+        return {"id": check["id"], "type": check["type"], "status": "fail", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - deliberate per-check boundary
         detail = f"missing key {exc.args[0]!r}" if isinstance(exc, KeyError) and exc.args else str(exc)
         return {
