@@ -309,14 +309,19 @@ checks:
     property: diameter
     equals: 6
     tolerance: 0.1
-  - id: min_wall
+  - id: hole_size
     type: manufacturability
-    rule: min_wall_thickness
-    min: 2.0
+    thickness: 3.0
+    rules:
+      - rule: min_hole_diameter
+        min: 2.0
   - id: no_interference
-    type: assembly_clearance
-    min_clearance: 0.3
+    type: interference
 ```
+
+The example uses the implemented syntax. The README section "Requirement check types"
+is the reference for the check types and keys that exist; the list below is
+the design intent, and not every type in it is implemented.
 
 Requirement types:
 
