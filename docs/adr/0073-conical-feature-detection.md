@@ -130,3 +130,64 @@ surface, and cannot tell a countersunk hole from a plain one: both reach
 - `cadx bom` hole counts change.
 - Detection time on a 100-hole countersunk plate grows by more than a small
   multiple of the time before.
+
+## After Action Report
+
+Red: 37 new tests (`tests/test_conical_feature_detection.py` 17, kernel;
+`tests/test_conical_feature_merge.py` 20, kernel-free). Against the inspector
+before the change, 29 failed: every detection, countersink, and tilted case
+(no conical feature existed), every merge case that needs the size
+comparison or the `countersink_of` redirect, and the non-parallel-bore case
+of `_countersink_target` (the function did not exist). The 8 that passed pin
+behavior that must not change: a partial cone and a part without cones give
+no conical feature and keep their ids and keys, an off-axis publication is
+not confirmed, a stated `countersink_of` is kept, a bore that stays detected
+keeps its id in `countersink_of`, the BOM counts only `cylindrical_hole`,
+and the contact sheet labels any kind.
+
+Against the success criteria:
+
+- Countersink: met. 90 degree countersink on a 6 mm through hole gives the
+  through `cylindrical_hole` and a `conical_hole` with `diameter_major` 12,
+  `diameter_minor` 6, `included_angle_deg` 90, `depth` 3, `axis` [0, 0, 1]
+  (out of the part), and `countersink_of` the bore's id; 82 degrees reads 82.
+- Chamfered boss: `conical_boss`, 10/8 mm, 90 degrees, `height` 1. A cone to
+  its apex: `diameter_minor` 0.
+- Tilted placements: met for the countersunk plate and the chamfered boss
+  under the three placements of `tests/test_tilted_feature_detection.py`;
+  the axis keeps its sense under the placement.
+- Parts without cones: the full detection records of the two-hole plate,
+  the blind-hole and boss block, and the slotted plate, flat and under the
+  compound placement, are byte-identical before and after (JSON dump
+  compared with `cmp`). Bore and datum ids do not renumber when countersinks
+  are added.
+- Merge: a conical publication centred on the surface is confirmed and gains
+  the detected facts; a stated diameter or angle off by more than the
+  tolerance is not confirmed. `countersink_of` follows a bore absorbed by a
+  publication or by the ADR 0051 sheet-hole suppression, and is removed (with
+  its `detected_fields` entry) when nothing took the bore's place. The CLI
+  test runs a countersunk design that publishes its bore: `spatial.json`
+  names the publication in `countersink_of`, and `cadx bom` counts 1 hole.
+- Existing files: 196 passed across `test_tilted_feature_detection`,
+  `test_cylinder_classification`, `test_detected_fact_merge`,
+  `test_dfm_boss_vs_hole`, `test_feature_detection`,
+  `test_richer_feature_detection`, `test_detected_feature_dedup`,
+  `test_feature_dedup`, `test_bom`, `test_manufacturability`,
+  `test_sheet_dfm_frames`, `test_sheet_metal_bend`,
+  `test_sheet_metal_placement`, `test_compare_runs`,
+  `test_build123d_integration`, `test_publish`, `test_assembly_rendering`,
+  `test_view_cone`, and the two new files. No existing assertion changed: the
+  only existing design with a full conical face (the countersunk plate in
+  `test_cylinder_classification.py`) filters to cylinder kinds.
+
+Failure criteria: none triggered. `bom.py` and `renderer.py` are unchanged.
+
+Cost: detection of a 220 x 220 mm plate with 100 countersunk 6 mm holes,
+best of 3 per process, three alternating processes: 0.39, 0.44, 0.56 s
+before (cones skipped) and 0.41, 0.50, 0.55 s after (100 conical holes
+measured and linked). The difference is within run-to-run noise on this
+host; the cone needs no classifier call. The same plate with plain holes:
+0.043 to 0.056 s before and 0.044 to 0.067 s after, unchanged within noise.
+The countersunk plate was already about ten times slower than the plain one
+before this change, because the bores' end probes fall inside the plate's
+bounding box and reach the ADR 0066 classifier.
