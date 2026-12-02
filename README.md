@@ -429,6 +429,14 @@ be read as current. `cadx sweep` writes no result file and leaves
     `{feature, countersink, diameter}` (bore id, cone id, mm); `features`
     still names the bore. `min_hole_diameter` and `hole_to_bend` keep the
     bore diameter, and a cone with no bore is not a hole.
+  - `min_web` does not pair two steps of one hole: two `cylindrical_hole`
+    features on one object whose diameters differ by more than 0.05 mm and
+    whose axes are parallel with axis lines within 0.05 mm (a counterbore's
+    narrow and wide bore). Each step still pairs with every other hole, so a
+    neighbour is measured from the wide bore. Holes on displaced axes that
+    overlap still report their negative web, and equal bores on one axis
+    still pair. On such a candidate pair a present `axis` must be three
+    finite numbers.
   - `min_bend_radius` defaults to a **conservative** `1.0 * thickness` floor. A
     fab house often forms tighter than that generic floor (e.g. SendCutSend
     verifies a 0.81 mm inside radius on 2.29 mm 5052, ~0.35 t). A design working

@@ -240,6 +240,67 @@ def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | N
     return distance - _half_extent(feature_a) - _half_extent(feature_b)
 
 
+# Two holes lie on one axis line when the perpendicular distance between their
+# lines is at most this (mm). The inspector confirms a publication against a
+# detected cylinder by axis line within its 0.05 mm dedup tolerance and keeps
+# the publication's own centre, so a confirmed counterbore can be off by that
+# much. Below it two distinct holes are concentric to shop precision: no web
+# exists between them, and any real merged-hole sliver comes from a far larger
+# offset.
+_STEP_AXIS_TOLERANCE = 0.05
+# Two steps of one hole differ in diameter by more than this (mm), the
+# inspector's "same size" band; equal bores on one axis (a hole through two
+# walls) are separate holes and keep being paired.
+_STEP_DIAMETER_TOLERANCE = 0.05
+
+
+def _unit_axis(feature: dict[str, Any]) -> list[float] | None:
+    """The feature's ``axis`` as a unit vector, or ``None`` when absent or zero.
+
+    A present axis that is not three finite numbers raises ``ValueError``
+    naming the feature (ADR 0072).
+    """
+
+    if feature.get("axis") is None:
+        return None
+    axis = require_vector3(feature["axis"], f"feature {feature.get('id')!r} axis")
+    norm = sqrt(sum(component * component for component in axis))
+    if norm == 0:
+        return None
+    return [component / norm for component in axis]
+
+
+def _steps_of_one_hole(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> bool:
+    """True when two features are steps of one stepped hole (a counterbore).
+
+    Both must be ``cylindrical_hole`` records on the same object with
+    different diameters, parallel axes (either sense), and axis lines within
+    ``_STEP_AXIS_TOLERANCE``. Centres sit at each step's mid-depth, so they
+    differ along the axis; only the perpendicular offset is compared. The
+    caller has already validated both centres.
+    """
+
+    if feature_a.get("kind") != _HOLE or feature_b.get("kind") != _HOLE:
+        return False
+    if feature_a.get("diameter") is None or feature_b.get("diameter") is None:
+        return False
+    if abs(float(feature_a["diameter"]) - float(feature_b["diameter"])) <= _STEP_DIAMETER_TOLERANCE:
+        return False
+    axis_a, axis_b = _unit_axis(feature_a), _unit_axis(feature_b)
+    if axis_a is None or axis_b is None:
+        return False
+    # The inspector's parallel test (``inspector._axes_parallel``).
+    if abs(sum(a * b for a, b in zip(axis_a, axis_b, strict=True))) < 1 - 1e-4:
+        return False
+    delta = [float(a) - float(b) for a, b in zip(feature_a["center"], feature_b["center"], strict=True)]
+    length_squared = sum(d * d for d in delta)
+    for axis in (axis_a, axis_b):
+        along = sum(d * u for d, u in zip(delta, axis, strict=True))
+        if sqrt(max(length_squared - along * along, 0.0)) > _STEP_AXIS_TOLERANCE:
+            return False
+    return True
+
+
 def _countersinks(features: list[Any]) -> dict[str, dict[str, Any]]:
     """The widest countersink of each bore, keyed by the bore's id (ADR 0079).
 
@@ -371,6 +432,9 @@ def _rule_min_web(rule, features, index, check, countersinks):
     """Two features on the same object whose edges are closer than the limit.
 
     A countersunk hole's edge is its countersink's surface edge (ADR 0079).
+    Two steps of one hole (a counterbore's narrow and wide bore, ADR 0066)
+    have no web between them and are not reported; each step still pairs
+    with every other hole.
     """
 
     relevant = [feature for feature in features if feature.get("kind") in _EDGE_KINDS]
@@ -389,7 +453,9 @@ def _rule_min_web(rule, features, index, check, countersinks):
             limit = _limit(rule, _resolve_thickness(check, _owning_object(index, feature_a)))
             if gap is None or limit is None:
                 continue
-            if gap < limit:
+            # Tested only for a too-small gap, so a pair that passes never has
+            # its axes read or validated.
+            if gap < limit and not _steps_of_one_hole(feature_a, feature_b):
                 ids = [feature_a["id"], feature_b["id"]]
                 violations.append(_violation(rule["rule"], ids, gap, limit, [note_a, note_b]))
     return violations
