@@ -127,4 +127,31 @@ hole was added and nothing else changed.
 
 ## After Action Report
 
-(Written when the work is complete.)
+All success criteria are met; no failure criterion was triggered.
+
+- **Tests.** `tests/test_compare_feature_pairing.py` adds 20 tests: 19
+  kernel-free on hand-written `spatial.json` files and one `kernel` test
+  through the CLI. Before the change 13 of the 19 kernel-free tests failed
+  (every test that expects geometric pairing or the `renumbered` key). The 6
+  that passed pin branches whose result id pairing already gave: kind and
+  source object must match, a locating fact on one side or malformed does
+  not pair, an id authored on one side pairs by id, and a detected record
+  without locating facts pairs by id.
+- **Reported case, real runs.** A plate with holes at x = -20, 0, 20 and a
+  second run with one more at x = -30, which is detected first. Before:
+  `added` was `..._cylindrical_hole_4` (the wrong hole) and all three
+  unchanged holes were in `changed` with their neighbours' centers. After:
+  `added` is `..._cylindrical_hole_1` (the new hole), no hole is removed or
+  changed, and `renumbered` maps holes 1, 2, 3 to 2, 3, 4. The two planar
+  faces that lost area to the new hole are in `changed` with `area` only.
+  The detected centers of the unchanged holes were equal within the
+  tolerance across the two runs, which the tight pairing rule needs.
+- **Compatibility.** The 17 tests of `tests/test_compare_runs.py` pass
+  unchanged. For authored ids the only output difference is the added empty
+  `renumbered`.
+- **Known cost (decision 6).** A part whose placement changes now lists its
+  detected features as removed plus added; under ADR 0065 they kept their
+  ids and showed a changed `center`. The part-frame option above would
+  remove this cost.
+- **Gate.** Fast suite 531 passed, 19 skipped; `ruff check src tests` and
+  `python3 -m mypy` clean.

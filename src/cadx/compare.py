@@ -114,24 +114,164 @@ def _compare_object(left: dict[str, Any], right: dict[str, Any]) -> tuple[dict[s
     return deltas, changed or bool(one_sided)
 
 
+# Facts that say where a feature is and how big it is across (ADR 0071). Two
+# detected features of one kind on one object are the same feature when these
+# agree within TOLERANCE. ``axis`` is a line direction whose sign the inspector
+# does not fix; ``normal`` is an outward face normal, so its sign matters.
+_LOCATING_VECTORS = ("center", "normal")
+_LOCATING_LINES = ("axis",)
+_LOCATING_SIZES = ("diameter", "width")
+_LOCATING_FACTS = _LOCATING_VECTORS + _LOCATING_LINES + _LOCATING_SIZES
+
+
+def _detection_numbered(feature: dict[str, Any]) -> bool:
+    """True when the id was numbered by detection order, so it is not stable.
+
+    Both tests are needed: an author can publish a ``feat.auto_`` id, or pass
+    ``detected=True``, but only the inspector does both (ADR 0071).
+    """
+
+    return feature.get("detected") is True and str(feature["id"]).startswith("feat.auto_")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _numbers(value: Any) -> list[float] | None:
+    """A locating fact as a list of numbers, or ``None`` when it is not one."""
+
+    values = value if isinstance(value, list) else [value]
+    return values if values and all(_is_number(item) for item in values) else None
+
+
+def _tolerance_ratio(left: list[float], right: list[float]) -> float:
+    """Largest ``|a - b|`` over its ``math.isclose`` bound; at most 1 means equal."""
+
+    worst = 0.0
+    for a, b in zip(left, right, strict=True):
+        bound = max(TOLERANCE["relative"] * max(abs(a), abs(b)), TOLERANCE["absolute"])
+        worst = max(worst, abs(a - b) / bound)
+    return worst
+
+
+def _pair_distance(left: dict[str, Any], right: dict[str, Any]) -> float | None:
+    """Distance between two located features, or ``None`` when they cannot pair.
+
+    The distance is in units of the compare tolerance, so a pair is a candidate
+    exactly when every locating fact would compare as equal.
+    """
+
+    worst = 0.0
+    for key in _LOCATING_FACTS:
+        if key not in left and key not in right:
+            continue
+        old, new = _numbers(left.get(key)), _numbers(right.get(key))
+        if old is None or new is None or len(old) != len(new):
+            return None
+        ratio = _tolerance_ratio(old, new)
+        if key in _LOCATING_LINES:
+            ratio = min(ratio, _tolerance_ratio(old, [-value for value in new]))
+        worst = max(worst, ratio)
+    return worst if worst <= 1.0 else None
+
+
+def _same_fact(key: str, left: Any, right: Any, line_sign_free: bool) -> bool:
+    if line_sign_free and key in _LOCATING_LINES:
+        old, new = _numbers(left), _numbers(right)
+        if old is not None and new is not None and len(old) == len(new):
+            return _tolerance_ratio(old, [-value for value in new]) <= 1.0 or _same(left, right)
+    return _same(left, right)
+
+
+def _changed_fields(old: dict[str, Any], new: dict[str, Any], geometric: bool) -> dict[str, Any]:
+    """Fields that differ, as ``{field: {"left", "right"}}``.
+
+    A geometric pair does not compare ``id`` (a renumbering is not a change)
+    and compares a line direction up to sign.
+    """
+
+    skip = {"id"} if geometric else set()
+    return {
+        key: {"left": old.get(key), "right": new.get(key)}
+        for key in sorted((old.keys() | new.keys()) - skip)
+        if key not in old or key not in new or not _same_fact(key, old[key], new[key], geometric)
+    }
+
+
+def _geometric_pairs(
+    left: dict[str, dict[str, Any]], right: dict[str, dict[str, Any]]
+) -> list[tuple[str, str]]:
+    """Pair detection-numbered features by kind, object, and locating facts.
+
+    Nearest candidate first; each record pairs at most once; equal distances
+    break by left id, then right id, so the result does not depend on input
+    order.
+    """
+
+    candidates: list[tuple[float, str, str]] = []
+    for left_id, old in left.items():
+        for right_id, new in right.items():
+            if (old.get("kind"), old.get("source_object")) != (new.get("kind"), new.get("source_object")):
+                continue
+            distance = _pair_distance(old, new)
+            if distance is not None:
+                candidates.append((distance, left_id, right_id))
+    pairs: list[tuple[str, str]] = []
+    used_left: set[str] = set()
+    used_right: set[str] = set()
+    for _, left_id, right_id in sorted(candidates):
+        if left_id in used_left or right_id in used_right:
+            continue
+        used_left.add(left_id)
+        used_right.add(right_id)
+        pairs.append((left_id, right_id))
+    return pairs
+
+
 def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
-    """Features added, removed, and changed (per field), keyed by feature id."""
+    """Features added, removed, changed (per field), and renumbered (ADR 0071).
+
+    Authored ids pair by id. Detection-numbered ids pair by geometry, so a
+    feature renumbered by an added hole is not reported as removed and added;
+    ``renumbered`` maps its left id to its right id. ``changed`` is keyed by
+    the left id.
+    """
 
     left_features, right_features = _feature_index(left), _feature_index(right)
+
+    def by_geometry(feature: dict[str, Any]) -> bool:
+        return _detection_numbered(feature) and any(key in feature for key in _LOCATING_FACTS)
+
+    pairs: list[tuple[str, str, bool]] = [
+        (feature_id, feature_id, False)
+        for feature_id in left_features.keys() & right_features.keys()
+        if not (by_geometry(left_features[feature_id]) and by_geometry(right_features[feature_id]))
+    ]
+    id_paired = {feature_id for feature_id, _, _ in pairs}
+    pairs += [
+        (left_id, right_id, True)
+        for left_id, right_id in _geometric_pairs(
+            {k: v for k, v in left_features.items() if k not in id_paired and by_geometry(v)},
+            {k: v for k, v in right_features.items() if k not in id_paired and by_geometry(v)},
+        )
+    ]
+
     changed: dict[str, dict[str, Any]] = {}
-    for feature_id in sorted(left_features.keys() & right_features.keys()):
-        old, new = left_features[feature_id], right_features[feature_id]
-        fields = {
-            key: {"left": old.get(key), "right": new.get(key)}
-            for key in sorted(old.keys() | new.keys())
-            if key not in old or key not in new or not _same(old[key], new[key])
-        }
+    renumbered: dict[str, str] = {}
+    for left_id, right_id, geometric in sorted(pairs):
+        fields = _changed_fields(left_features[left_id], right_features[right_id], geometric)
         if fields:
-            changed[feature_id] = fields
+            changed[left_id] = fields
+        if left_id != right_id:
+            renumbered[left_id] = right_id
+    paired_left = {left_id for left_id, _, _ in pairs}
+    paired_right = {right_id for _, right_id, _ in pairs}
     return {
-        "added": sorted(right_features.keys() - left_features.keys()),
-        "removed": sorted(left_features.keys() - right_features.keys()),
+        "added": sorted(right_features.keys() - paired_right),
+        "removed": sorted(left_features.keys() - paired_left),
         "changed": changed,
+        "renumbered": renumbered,
     }
 
 

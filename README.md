@@ -227,7 +227,8 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
     "objects": {"obj.plate": {"bbox.size": [0, 0, 0], "bbox.min": [5, 0, 0], "...": "..."}},
     "objects_added": ["obj.tab"], "objects_removed": [],
     "features": {"added": [], "removed": [],
-                 "changed": {"feat.hole": {"center": {"left": [10, 0, 0], "right": [12, 0, 0]}}}},
+                 "changed": {"feat.hole": {"center": {"left": [10, 0, 0], "right": [12, 0, 0]}}},
+                 "renumbered": {}},
     "checks": {"changed": {"width": {"left": "pass", "right": "fail"}}, "added": [], "removed": []}
   },
   "summary": {"identical": false, "tolerance": {"relative": 1e-06, "absolute": 1e-06},
@@ -244,9 +245,22 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   metric present on only one side is listed in `one_sided` instead.
 - `changes.features.changed` lists only features whose record differs, with
   each differing field's left and right value (`null` where a field is
-  absent). Detected feature ids (`feat.auto_*`) are numbered in detection
-  order, so an edit that adds faces can show a renumbered feature as removed
-  plus added.
+  absent).
+- Features are paired across the runs before they are compared (ADR 0071).
+  A feature with an authored id is paired by id. A detected feature
+  (`detected: true` and an id starting `feat.auto_`) is numbered in
+  detection order, so it is paired by geometry instead: same `kind`, same
+  `source_object`, and `center`, `normal`, `axis` (up to sign), `diameter`,
+  and `width` each equal within the tolerance below; the nearest candidate
+  wins, each feature pairs once, and ties go to the lower ids. An added hole
+  that renumbers the others therefore shows as one entry in `added`, and
+  `changes.features.renumbered` maps each renumbered left id to its right
+  id. A renumbering alone is not a change. `changed` is keyed by the left
+  id, and other facts (`through`, `depth`, `area`) are reported there.
+- A detected feature that moved or resized beyond the tolerance is reported
+  as removed plus added; moves are not guessed. Moving a part therefore
+  lists all its detected features as removed and added, while
+  `changes.objects` shows the move.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
