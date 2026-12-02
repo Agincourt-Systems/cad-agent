@@ -494,11 +494,15 @@ def _inside_beyond(face: Any, end_center: list[float], outward: list[float], rad
     somewhere inside ``radius``. See :func:`_end_closure`.
     """
 
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus
+    from OCP.GeomAdaptor import GeomAdaptor_Surface
 
-    adaptor = BRepAdaptor_Surface(face)
+    # The bare surface (located), not BRepAdaptor_Surface: that one reads the
+    # face's bounds over every wire, and the plate face around 100 holes has
+    # 101 of them.
+    adaptor = GeomAdaptor_Surface(BRep_Tool.Surface_s(face))
     surface_type = adaptor.GetType()
     if surface_type == GeomAbs_Cone:
         # A right circular cone holds no circles but those about its own
