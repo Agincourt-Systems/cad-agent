@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from cadx.check_refs import checked_object_index, numeric_expectation, numeric_status, resolve_dimension, spatial_list
 from cadx.files import read_json
-from cadx.shared import resolve_export_path
+from cadx.shared import require_vector3, resolve_export_path
 
 
 def _resolve_dimension_or_error(spatial: dict[str, Any], check: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
@@ -121,6 +121,22 @@ def check_scalar_target(spatial: dict[str, Any], check: dict[str, Any]) -> dict[
     }
 
 
+def _bbox_corners(obj: dict[str, Any]) -> tuple[list[float], list[float]]:
+    """Return an object's ``bbox`` ``(min, max)`` from ``spatial.json``.
+
+    Raises ``ValueError`` naming the object and corner when a corner is not
+    three finite numbers (ADR 0072), and ``KeyError`` when ``bbox`` or a
+    corner is missing.
+    """
+
+    bbox = obj["bbox"]
+    label = obj.get("label")
+    return (
+        require_vector3(bbox["min"], f"object {label!r} bbox.min"),
+        require_vector3(bbox["max"], f"object {label!r} bbox.max"),
+    )
+
+
 def _aabb_clearance(left: dict[str, Any], right: dict[str, Any]) -> float:
     """Compute axis-aligned bounding-box clearance between two objects.
 
@@ -129,10 +145,8 @@ def _aabb_clearance(left: dict[str, Any], right: dict[str, Any]) -> float:
     from `spatial.json` and cheap enough for the default evaluator path.
     """
 
-    left_min = left["bbox"]["min"]
-    left_max = left["bbox"]["max"]
-    right_min = right["bbox"]["min"]
-    right_max = right["bbox"]["max"]
+    left_min, left_max = _bbox_corners(left)
+    right_min, right_max = _bbox_corners(right)
     gaps = [
         max(right_min[axis] - left_max[axis], left_min[axis] - right_max[axis], 0)
         for axis in range(3)
@@ -266,13 +280,15 @@ def check_exact_clearance(run_dir: Path, check: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _aabb_overlaps(left_bbox: dict[str, list[float]], right_bbox: dict[str, list[float]]) -> bool:
-    """Whether two axis-aligned bounding boxes overlap with positive penetration."""
+def _aabb_overlaps(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Whether two objects' bounding boxes overlap with positive penetration."""
 
+    left_min, left_max = _bbox_corners(left)
+    right_min, right_max = _bbox_corners(right)
     for axis in range(3):
-        if left_bbox["max"][axis] <= right_bbox["min"][axis]:
+        if left_max[axis] <= right_min[axis]:
             return False
-        if right_bbox["max"][axis] <= left_bbox["min"][axis]:
+        if right_max[axis] <= left_min[axis]:
             return False
     return True
 
@@ -387,7 +403,7 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
             for right_index in range(left_index + 1, len(selected)):
                 left = selected[left_index]
                 right = selected[right_index]
-                if _aabb_overlaps(left["bbox"], right["bbox"]):
+                if _aabb_overlaps(left, right):
                     pairs.append([left["label"], right["label"]])
                     overlaps.append({"labels": [left["label"], right["label"]], "volume": None})
 

@@ -342,6 +342,10 @@ error at its first evaluation (exit 1, with a traceback on stderr).
   Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
   record adds `fallback_reason` and `objects_without_step`.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
+  The observed center of mass (for `stability` too), `expected`, `region.min`,
+  and `region.max` must each be three finite numbers, and `tolerance` must be
+  finite; anything else fails the check with an `error` naming the field
+  (ADR 0072).
 - `stability` — the projected center of mass lies inside a support polygon.
   Each `support` point must be two finite numbers `[x, y]`, and `min_margin`,
   `com_height`, and `min_tip_angle_deg` must be finite; anything else, or an

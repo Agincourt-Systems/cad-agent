@@ -108,17 +108,6 @@ def _resolve_features(spatial: dict[str, Any], selector: dict[str, Any]) -> tupl
     return matches, None if matches else f"no feature matching {selector!r}"
 
 
-def _vector3(value: Any) -> list[float] | None:
-    """Return ``value`` as three floats, or ``None`` when it is not a 3-vector."""
-
-    if not isinstance(value, (list, tuple)) or len(value) != 3:
-        return None
-    try:
-        return [float(component) for component in value]
-    except (TypeError, ValueError):
-        return None
-
-
 def _axis_alignment(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> tuple[float, float]:
     """Return ``(axis_offset, axis_angle_deg)`` for two cylindrical features.
 
@@ -170,9 +159,14 @@ def check_feature_alignment(spatial: dict[str, Any], check: dict[str, Any]) -> d
     # ``publish_feature`` may omit ``axis`` (the starter design does). The
     # inspector fills it in when detection confirms the feature (ADR 0066); an
     # unconfirmed publication still lacks it, so name the deficient feature
-    # instead of failing on a bare ``KeyError: 'axis'``.
+    # instead of failing on a bare ``KeyError: 'axis'``. A vector that is
+    # present but not three finite numbers raises ValueError naming the field
+    # and the reason (ADR 0072).
     for feature in [*features_a, *features_b]:
-        absent = [key for key in ("center", "axis") if _vector3(feature.get(key)) is None]
+        absent = [key for key in ("center", "axis") if feature.get(key) is None]
+        for key in ("center", "axis"):
+            if key not in absent:
+                require_vector3(feature[key], f"feature {feature.get('id')!r} {key}")
         if absent:
             return {
                 "id": check["id"],

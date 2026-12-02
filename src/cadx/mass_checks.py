@@ -12,7 +12,7 @@ from numbers import Real
 from typing import Any
 
 from cadx.check_refs import resolve_dimension
-from cadx.shared import point_segment_distance
+from cadx.shared import point_segment_distance, require_vector3
 
 
 def _finite_number(value: Any, name: str) -> float:
@@ -68,17 +68,23 @@ def _resolve_center_of_mass(spatial: dict[str, Any], target: str) -> tuple[list[
         assembly = spatial.get("assembly")
         if not assembly or "center_of_mass" not in assembly:
             return None, "no assembly center of mass available"
-        return [float(component) for component in assembly["center_of_mass"]], None
+        value = assembly["center_of_mass"]
+        name = "spatial.json assembly center_of_mass"
+    else:
+        try:
+            value = resolve_dimension(spatial, target)
+        except (KeyError, ValueError, IndexError, TypeError) as exc:
+            # The same failure set object_checks._resolve_dimension_or_error
+            # guards: a path can also index into a scalar (TypeError) or past a
+            # vector (IndexError).
+            return None, f"could not resolve center of mass target {target!r}: {exc}"
+        name = f"center of mass target {target!r}"
+    # ADR 0072: a short, long, boolean, string, or non-finite vector is named,
+    # never truncated or coerced.
     try:
-        value = resolve_dimension(spatial, target)
-    except (KeyError, ValueError, IndexError, TypeError) as exc:
-        # The same failure set object_checks._resolve_dimension_or_error
-        # guards: a path can also index into a scalar (TypeError) or past a
-        # vector (IndexError).
-        return None, f"could not resolve center of mass target {target!r}: {exc}"
-    if not isinstance(value, (list, tuple)) or len(value) != 3:
-        return None, f"center of mass target {target!r} is not a 3-vector"
-    return [float(component) for component in value], None
+        return require_vector3(value, name), None
+    except ValueError as exc:
+        return None, str(exc)
 
 
 def check_center_of_mass(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]:
@@ -93,10 +99,12 @@ def check_center_of_mass(spatial: dict[str, Any], check: dict[str, Any]) -> dict
 
     if "region" in check:
         region = check["region"]
-        passed = all(region["min"][axis] <= observed[axis] <= region["max"][axis] for axis in range(3))
+        low = require_vector3(region["min"], "center_of_mass region.min")
+        high = require_vector3(region["max"], "center_of_mass region.max")
+        passed = all(low[axis] <= observed[axis] <= high[axis] for axis in range(3))
         expected: Any = region
     else:
-        expected = [float(component) for component in check["expected"]]
+        expected = require_vector3(check["expected"], "center_of_mass expected")
         passed = all(abs(observed[axis] - expected[axis]) <= float(tolerance) for axis in range(3))
 
     return {
