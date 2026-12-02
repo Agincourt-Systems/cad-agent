@@ -90,6 +90,7 @@ shape at every position, so for it the unchanged return is correct.
    3), so `placement=5` on a dict fails the same way. Its bounding box is
    translated by the position only; an `orientation` is recorded and not
    applied, as ADR 0014 decided. That mismatch is out of scope here.
+   (Superseded by ADR 0085: a non-zero orientation on dict geometry fails.)
 7. **Mates.** `_location_from` and the synthetic mate arithmetic call the
    same parser, so an unrecognised mate frame (for example `anchor=5`)
    now raises with the frame's name (`mate of 'arm' anchor ...`) instead
