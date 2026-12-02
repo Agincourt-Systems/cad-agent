@@ -91,3 +91,33 @@ Failure:
 
 - An existing parametric test needs a changed assertion.
 - A flat (scalar-only) parameter set gives a different result than before.
+
+## After Action Report
+
+Red: `tests/test_parametric_deep_overlay.py` has 15 tests. With
+`_overlay_params` extracted as the old shallow `{**base, **overlay}`, 7
+failed: both end-to-end merge tests (`evaluate` and `sweep`), the one-level,
+two-level, new-nested-key, and empty-mapping cases of the rule grid, and the
+no-shared-mapping test. The 8 that passed pin what must not change: flat
+scalars, a new top-level key, lists, `null`, both type mismatches, a list of
+mappings, and a scalar set value through `evaluate`.
+
+Against the success criteria:
+
+- `motor: {kv: 900, poles: 14}` swept with `{motor: {kv: 1200}}` observes
+  `kv` 1200 and `poles` 14 through `evaluate_run` and `sweep_run`, and the
+  set's `params.resolved.yaml` holds the merged mapping. Met.
+- Two-level merge, list replacement, `null`, and both type mismatches
+  behave as decision 1 states. Met.
+- The second set observes the run's `kv` 900, not the first set's 1200;
+  `base_params` equals the run's parameters and each set's `params` is as
+  written. Met.
+- `test_parametric_overlay.py`, `test_parametric.py`,
+  `test_evaluator_robustness.py`, `test_graceful_evaluation.py`,
+  `test_rom_enforcement.py`, `test_kinematic_joints.py`,
+  `test_requirements_validation.py`, and `test_check_expressiveness.py` pass
+  unchanged with the new file (161 tests, kernel tests included); fast suite
+  568 passed; ruff and mypy clean. Met.
+
+Failure criteria: none triggered. No existing assertion changed, and every
+flat-parameter case gives the result it gave before.

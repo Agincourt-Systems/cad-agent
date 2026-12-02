@@ -416,9 +416,16 @@ checks:
 
 Each set overlays the parameters the run was executed with (ADR 0058): a
 parameter the set does not name keeps the run's value from
-`params.resolved.yaml`, and a set that names it overrides it (a shallow merge).
-The record's `base_params` holds that base, and each set's `params` is the set
-as written. A run directory without a usable `params.resolved.yaml` runs each
+`params.resolved.yaml`, and a set that names it overrides it. Mappings merge
+key by key at any depth (ADR 0070): with run parameters
+`motor: {kv: 900, poles: 14}`, the set `{motor: {kv: 1200}}` runs with
+`motor: {kv: 1200, poles: 14}`. Any other value (a scalar, a list, `null`, or
+a value of a different type) replaces the run's value whole, so a set states
+a list in full. A set cannot remove a parameter, at any depth; removing one
+would make the design fall back to its own default, which is what the overlay
+prevents. The record's `base_params` holds that base, and each set's `params`
+is the set as written; the merged parameters a set ran with are in its
+`sweeps/<check id>/NNNN/params.resolved.yaml`. A run directory without a usable `params.resolved.yaml` runs each
 set with its own parameters only and reports `base_params: null` with a
 `warning`.
 

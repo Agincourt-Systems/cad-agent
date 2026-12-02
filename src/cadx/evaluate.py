@@ -7,6 +7,7 @@ load or visually inspect the underlying geometry.
 
 from __future__ import annotations
 
+import copy
 import difflib
 import re
 from pathlib import Path
@@ -972,6 +973,24 @@ def _base_params(run_dir: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+def _overlay_params(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Return ``base`` with a parametric set's ``overlay`` applied (ADR 0070).
+
+    Where both values are mappings they merge key by key, to any depth; any
+    other overlay value (scalar, list, ``None``, or a different type) replaces
+    the base value whole. A set therefore cannot remove a key. The result is a
+    deep copy: ``base`` is the recorded ``base_params`` shared by every set.
+    """
+
+    merged = copy.deepcopy(base)
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _overlay_params(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
 def _range_violations(set_run_dir: Path) -> list[dict[str, Any]]:
     """Return a swept run's declared joint-limit violations (ADR 0039, D-009).
 
@@ -1023,7 +1042,7 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     evaluated against that set's ``spatial.json``. The aggregate passes only when
     every set passes. The sweep directory is cleared each evaluation so re-running
     is idempotent; its name is the check id made path-safe by
-    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058);
+    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058, 0070);
     the record's ``base_params`` is that base, or ``None`` with a ``warning``
     when the run directory has no parameter record.
     """
@@ -1051,7 +1070,7 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     sets: list[dict[str, Any]] = []
     for params in param_sets:
         set_run_dir, status, errors = _run_param_set(
-            run_dir, {**(base_params or {}), **params}, sweep_root, timeout
+            run_dir, _overlay_params(base_params or {}, params), sweep_root, timeout
         )
         if status != "ok":
             # Carry the worker's error type and message (traceback dropped to
