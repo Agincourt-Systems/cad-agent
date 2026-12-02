@@ -62,8 +62,28 @@ def test_top_level_that_is_not_an_object_names_the_file(tmp_path, payload):
     assert "object" in str(info.value)
 
 
-@pytest.mark.parametrize("check_id", [None, 7, ["width"], {"name": "width"}])
-def test_check_id_that_is_not_a_string_names_its_index(tmp_path, check_id):
+def test_integer_check_id_compares_as_its_decimal_string(tmp_path):
+    # YAML reads ``id: 7`` as an integer, and cadx evaluate writes it as one,
+    # so compare must read such a checks.json.
+    left = _run(tmp_path / "left", {"checks": [{"id": 7, "status": "fail"}, {"id": 8, "status": "pass"}]})
+    right = _run(tmp_path / "right", {"checks": [{"id": 7, "status": "pass"}, {"id": "nine", "status": "pass"}]})
+
+    checks = compare_runs(left, right)["changes"]["checks"]
+
+    assert checks == {"changed": {"7": {"left": "fail", "right": "pass"}}, "added": ["nine"], "removed": ["8"]}
+
+
+def test_integer_id_and_the_same_text_are_one_id_used_twice(tmp_path):
+    payload = {"checks": [{"id": 7, "status": "fail"}, {"id": "7", "status": "pass"}]}
+
+    with pytest.raises(ValueError) as info:
+        compare_runs(*_runs(tmp_path, payload))
+
+    assert '"checks"[1] repeats the id \'7\' of "checks"[0]' in str(info.value)
+
+
+@pytest.mark.parametrize("check_id", [None, True, 7.5, ["width"], {"name": "width"}])
+def test_check_id_that_is_not_a_string_or_integer_names_its_index(tmp_path, check_id):
     payload = {"checks": _good()["checks"] + [{"id": check_id, "status": "fail"}]}
 
     with pytest.raises(ValueError) as info:

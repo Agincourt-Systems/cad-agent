@@ -179,12 +179,11 @@ def test_records_without_a_center_and_axes_up_to_sign():
     assert [(lid, rid) for _, lid, rid in _assert_same(left, right)] == [("a", "x"), ("b", "y")]
 
 
-def test_malformed_non_finite_and_unhashable_records():
-    nan, inf = float("nan"), float("inf")
+def test_malformed_and_unhashable_records():
+    # No NaN or infinity here: files.read_json rejects them before compare
+    # sees a record (ADR 0084).
     left = {
         "a": {"id": "a", "kind": ["list", "kind"], "center": [1.0, 2.0, 3.0]},
-        "b": {"id": "b", "kind": "k", "center": [nan, 2.0, 3.0]},
-        "c": {"id": "c", "kind": "k", "center": [inf, 2.0, 3.0]},
         "d": {"id": "d", "kind": "k", "center": None},
         "e": {"id": "e", "kind": "k", "center": [], "diameter": 5.0},
         "f": {"id": "f", "kind": "k", "center": [True, 2.0, 3.0]},
@@ -193,8 +192,6 @@ def test_malformed_non_finite_and_unhashable_records():
     }
     right = {
         "p": {"id": "p", "kind": ["list", "kind"], "center": [1.0, 2.0, 3.0]},
-        "q": {"id": "q", "kind": "k", "center": [nan, 2.0, 3.0]},
-        "r": {"id": "r", "kind": "k", "center": [inf, 2.0, 3.0]},
         "s": {"id": "s", "kind": "k", "center": None},
         "t": {"id": "t", "kind": "k", "center": [4.0]},
         "u": {"id": "u", "kind": "k", "center": [1.0, 2.0, 3.0]},

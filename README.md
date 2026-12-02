@@ -388,17 +388,15 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   (`null` included), an object without a string `id`, or a feature whose
   `id` is not a string; the message names the file and the key. A feature
   entry with no `id` at all is skipped. So does a scalar metric present on
-  both sides that is not one finite number, and a malformed `checks.json`:
+  both sides that is not a number, and a malformed `checks.json`:
   a top level that is not an object, a `checks` value that is present but
-  not a list, a check whose `id` is not a string, or two checks with the
-  same `id` (either status would hide the other). A check entry that is not
-  an object or has no `id` is skipped.
-- A NaN or infinite number (Python's `json` reads `NaN` and `Infinity`) is
-  not a measurement. As a locating fact it agrees with nothing, so the
-  record is not paired by geometry or by displacement and pairs only by its
-  id. As a field value or check status it is never unchanged, even against
-  the same token, and it is reported as the string `"NaN"`, `"Infinity"`,
-  or `"-Infinity"`, so the output is always strict JSON.
+  not a list, a check whose `id` is neither a string nor an integer, or two
+  checks with the same `id` (either status would hide the other). An integer
+  `id` is reported as its decimal string. A check entry that is not an
+  object or has no `id` is skipped.
+- A `spatial.json` or `checks.json` that holds `NaN` or `Infinity` is
+  rejected when read (ADR 0084), exit 2, with the file and the value's path
+  in the message, so no such value is ever paired, compared, or reported.
 
 ## Requirement check types
 

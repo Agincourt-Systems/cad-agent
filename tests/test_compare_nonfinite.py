@@ -1,11 +1,12 @@
-"""``cadx compare`` on NaN and infinite values: no false agreement, strict JSON out.
+"""``cadx compare`` never compares a NaN or an infinity.
 
-Python's ``json`` reads ``NaN``, ``Infinity``, and ``-Infinity``, so a
-``spatial.json`` or ``checks.json`` can hold them. A locating fact that is not
-a finite number never makes two feature records agree, a non-finite field
-value is never "unchanged", a non-finite object metric is an error (as a
-non-finite vector metric already was, ADR 0072), and the report never holds a
-``NaN`` or ``Infinity`` token.
+Python's ``json`` reads ``NaN``, ``Infinity``, and ``-Infinity``, and a NaN
+locating fact once agreed with anything (``max(0.0, nan)`` is 0), so a record
+holding one paired geometrically with any record (LOG 2026-12-01, D13).
+``files.read_json`` now rejects such a file (ADR 0084), so ``compare`` stops
+before pairing: the error names the file and the value's path, the CLI exits
+2 as for its other input errors, and nothing non-finite reaches the report.
+A scalar metric that is not a number at all is a named error too.
 """
 
 import io
@@ -16,10 +17,10 @@ import pytest
 
 from cadx import cli
 from cadx.compare import compare_runs
+from cadx.files import ArtifactFileError
 
-NAN, INF = float("nan"), float("inf")
-NON_FINITE = [NAN, INF, -INF]
-_SPELLING = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
+NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+_TOKEN = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
 
 
 def _hole(n, x, **overrides):
@@ -37,17 +38,6 @@ def _hole(n, x, **overrides):
     return record
 
 
-def _datum(n, normal):
-    return {
-        "id": f"feat.auto_plate_planar_datum_{n}", "kind": "planar_datum", "source_object": "obj.plate",
-        "center": [40.0, 10.0, 4.0], "normal": normal, "area": 100.0, "detected": True,
-    }
-
-
-def _hid(n):
-    return f"feat.auto_plate_cylindrical_hole_{n}"
-
-
 def _plate(**mass_properties):
     return {
         "id": "obj.plate",
@@ -56,157 +46,72 @@ def _plate(**mass_properties):
     }
 
 
-def _write_runs(tmp_path, left_features, right_features, left_objects=None, right_objects=None):
-    runs = []
-    for name, features, objects in (("left", left_features, left_objects), ("right", right_features, right_objects)):
-        run = tmp_path / name
-        run.mkdir()
-        spatial = {"objects": objects or [_plate()], "features": list(features)}
-        (run / "spatial.json").write_text(json.dumps(spatial), encoding="utf-8")
-        runs.append(run)
-    return runs
+def _write_run(run, features, objects=None, checks=None):
+    run.mkdir()
+    spatial = {"objects": objects or [_plate()], "features": list(features)}
+    (run / "spatial.json").write_text(json.dumps(spatial), encoding="utf-8")
+    if checks is not None:
+        (run / "checks.json").write_text(json.dumps({"checks": checks}), encoding="utf-8")
+    return run
 
 
-def _compare(tmp_path, left, right, **objects):
-    return compare_runs(*_write_runs(tmp_path, left, right, **objects))
+def _runs(tmp_path, bad_side, good, bad):
+    """Two runs; ``bad`` is the keyword set of the run on ``bad_side``."""
+
+    sides = {"left": good, "right": good}
+    sides[bad_side] = bad
+    return [_write_run(tmp_path / name, **sides[name]) for name in ("left", "right")]
 
 
-def _strict(result):
-    """The report as strict JSON; raises ValueError on a NaN or infinity."""
+_GOOD = {"features": [_hole(1, 10.0)]}
 
-    return json.dumps(result, allow_nan=False)
-
-
-# --- pairing: a non-finite locating fact never agrees ------------------------
-
-
-@pytest.mark.parametrize("value", NON_FINITE, ids=str)
-@pytest.mark.parametrize("fact", ["center", "axis", "diameter"])
-def test_non_finite_locating_fact_does_not_pair_by_geometry(tmp_path, value, fact):
-    # Hole 1 on the left and hole 2 on the right agree in every other
-    # locating fact. With different ids, only geometry could pair them.
-    left = _hole(1, 50.0)
-    if fact == "diameter":
-        left["diameter"] = value
-    else:
-        left[fact] = [value] + left[fact][1:]
-    features = _compare(tmp_path, [left], [_hole(2, 50.0)])["changes"]["features"]
-
-    assert features["renumbered"] == {}
-    assert features["removed"] == [_hid(1)] and features["added"] == [_hid(2)]
+# Each case: where the value sits, and the JSON path the error must name.
+_PLACES = [
+    (lambda v: {"features": [_hole(1, v)]}, "spatial.json", "features[0].center[0]"),
+    (lambda v: {"features": [_hole(1, 10.0, axis=[0.0, v, 1.0])]}, "spatial.json", "features[0].axis[1]"),
+    (lambda v: {"features": [_hole(1, 10.0, diameter=v)]}, "spatial.json", "features[0].diameter"),
+    (lambda v: {"features": [_hole(1, 10.0, depth=v)]}, "spatial.json", "features[0].depth"),
+    (lambda v: {"features": [_hole(1, 10.0)], "objects": [_plate(volume=v)]}, "spatial.json",
+     "objects[0].mass_properties.volume"),
+    (lambda v: {"features": [_hole(1, 10.0)], "objects": [_plate(center_of_mass=[1.0, v, 2.0])]}, "spatial.json",
+     "objects[0].mass_properties.center_of_mass[1]"),
+    (lambda v: {"features": [_hole(1, 10.0)], "checks": [{"id": "a", "status": v}]}, "checks.json",
+     "checks[0].status"),
+]
+_PLACE_IDS = ["center", "axis", "diameter", "field", "scalar-metric", "vector-metric", "check-status"]
 
 
-@pytest.mark.parametrize("value", NON_FINITE, ids=str)
-def test_non_finite_normal_does_not_pair_by_geometry(tmp_path, value):
-    left, right = _datum(1, [0.0, 0.0, value]), _datum(2, [0.0, 0.0, 1.0])
-    features = _compare(tmp_path, [left], [right])["changes"]["features"]
-
-    assert features["renumbered"] == {}
-    assert len(features["removed"]) == len(features["added"]) == 1
-
-
-def test_non_finite_on_both_sides_does_not_pair_by_geometry(tmp_path):
-    left = _hole(1, 50.0, center=[NAN, 10.0, 2.0])
-    right = _hole(2, 50.0, center=[NAN, 10.0, 2.0])
-    features = _compare(tmp_path, [left], [right])["changes"]["features"]
-
-    assert features["renumbered"] == {}
-    assert features["removed"] == [_hid(1)] and features["added"] == [_hid(2)]
-
-
-def test_non_finite_shape_fact_does_not_pair_by_displacement(tmp_path):
-    # ADR 0080 pairs a moved record with a different id only when its shape
-    # agrees. A NaN diameter is not the same shape, so the hole whose
-    # diameter is NaN pairs only with its own id even though swapping
-    # partners would move each hole less.
-    left = [_hole(1, 0.0, diameter=NAN), _hole(2, 10.0)]
-    right = [_hole(1, 9.0), _hole(2, 1.0)]
-    features = _compare(tmp_path, left, right)["changes"]["features"]
-
-    assert features["renumbered"] == {}
-    assert sorted(features["changed"]) == [_hid(1), _hid(2)]
-
-
-def test_non_finite_center_pairs_by_its_id(tmp_path):
-    features = _compare(tmp_path, [_hole(1, NAN)], [_hole(1, 50.0)])["changes"]["features"]
-
-    assert features["added"] == features["removed"] == [] and features["renumbered"] == {}
-    assert features["changed"] == {_hid(1): {"center": {"left": ["NaN", 10.0, 2.0], "right": [50.0, 10.0, 2.0]}}}
-
-
-# --- field comparison: never "unchanged", reported as a string ---------------
-
-
-@pytest.mark.parametrize("value", NON_FINITE, ids=str)
-def test_non_finite_value_on_both_sides_is_a_change(tmp_path, value):
-    # NaN == NaN is false, and inf is not a measurement: the same token on
-    # both sides is reported, not hidden as "unchanged".
-    left = [_hole(1, 50.0, through=False, depth=value)]
-    right = [_hole(1, 50.0, through=False, depth=value)]
-    result = _compare(tmp_path, left, right)
-    spelled = _SPELLING[str(value)]
-
-    assert result["changes"]["features"]["changed"] == {_hid(1): {"depth": {"left": spelled, "right": spelled}}}
-    assert result["summary"]["identical"] is False
-    _strict(result)
-
-
-def test_non_finite_values_nested_in_a_field_are_spelled_out(tmp_path):
-    left = [{"id": "feat.pad", "kind": "pad", "bbox": {"min": [0.0, NAN, 0.0], "max": [1.0, 1.0, INF]}}]
-    right = [{"id": "feat.pad", "kind": "pad", "bbox": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, -INF]}}]
-    result = _compare(tmp_path, left, right)
-
-    assert result["changes"]["features"]["changed"]["feat.pad"]["bbox"] == {
-        "left": {"min": [0.0, "NaN", 0.0], "max": [1.0, 1.0, "Infinity"]},
-        "right": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, "-Infinity"]},
-    }
-    _strict(result)
-
-
-def test_non_finite_axis_compared_up_to_sign_is_a_change(tmp_path):
-    # The id-paired record compares its axis up to sign; a NaN component
-    # must not make the negated axis agree.
-    left = [_hole(1, 50.0, axis=[NAN, 0.0, 1.0], diameter=6.0)]
-    right = [_hole(1, 50.0, axis=[0.0, 0.0, -1.0], diameter=5.0)]
-    changed = _compare(tmp_path, left, right)["changes"]["features"]["changed"]
-
-    assert changed[_hid(1)]["axis"] == {"left": ["NaN", 0.0, 1.0], "right": [0.0, 0.0, -1.0]}
-
-
-# --- object metrics: a non-finite number is an error -------------------------
-
-
-@pytest.mark.parametrize("value", NON_FINITE + ["800"], ids=str)
+@pytest.mark.parametrize("value", NON_FINITE, ids=["nan", "inf", "-inf"])
 @pytest.mark.parametrize("bad_side", ["left", "right"])
-def test_non_finite_scalar_object_metric_names_object_metric_and_run(tmp_path, value, bad_side):
-    bad = [_plate(volume=value)]
-    objects = {"left_objects": bad} if bad_side == "left" else {"right_objects": bad}
+@pytest.mark.parametrize(("place", "filename", "path"), _PLACES, ids=_PLACE_IDS)
+def test_non_finite_value_in_either_run_stops_compare_naming_the_file_and_path(
+    tmp_path, place, filename, path, bad_side, value
+):
+    good = dict(_GOOD, checks=[{"id": "a", "status": "pass"}]) if filename == "checks.json" else _GOOD
+    left, right = _runs(tmp_path, bad_side, good, place(value))
 
-    with pytest.raises(ValueError) as info:
-        _compare(tmp_path, [], [], **objects)
+    with pytest.raises(ArtifactFileError) as raised:
+        compare_runs(left, right)
 
-    message = str(info.value)
-    assert "obj.plate" in message and "mass_properties.volume" in message and f"{bad_side} run" in message
-
-
-# --- checks.json statuses ------------------------------------------------------
-
-
-def test_non_finite_check_status_is_spelled_out_and_a_change(tmp_path):
-    runs = _write_runs(tmp_path, [], [])
-    for run, status in zip(runs, (NAN, NAN), strict=True):
-        (run / "checks.json").write_text(json.dumps({"checks": [{"id": "w", "status": status}]}), encoding="utf-8")
-    result = compare_runs(*runs)
-
-    assert result["changes"]["checks"]["changed"] == {"w": {"left": "NaN", "right": "NaN"}}
-    _strict(result)
+    message = str(raised.value)
+    assert message.startswith(str(tmp_path / bad_side / filename))
+    assert f"{path} is {_TOKEN[repr(value)]}" in message
 
 
-# --- through the CLI -----------------------------------------------------------
+def test_a_nan_center_does_not_pair_with_a_record_it_would_once_have_matched(tmp_path):
+    # The D13 case: before, hole 1 (NaN x) paired geometrically with hole 2
+    # of the right run, whose other components match, and was reported as
+    # renumbered. It is an error now, not a pairing.
+    left = _write_run(tmp_path / "left", [_hole(1, float("nan"))])
+    right = _write_run(tmp_path / "right", [_hole(1, 0.0), _hole(2, 10.0)])
+
+    with pytest.raises(ValueError, match=r"features\[0\]\.center\[0\] is NaN"):
+        compare_runs(left, right)
 
 
-def test_cli_compare_output_is_strict_json_when_a_value_is_nan(tmp_path):
-    left, right = _write_runs(tmp_path, [_hole(1, NAN)], [_hole(1, INF)])
+def test_cli_reports_a_non_finite_file_as_strict_json_with_exit_2(tmp_path):
+    left = _write_run(tmp_path / "left", [_hole(1, float("nan"))])
+    right = _write_run(tmp_path / "right", [_hole(1, 10.0)])
     stdout, stderr = io.StringIO(), io.StringIO()
 
     with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -216,7 +121,18 @@ def test_cli_compare_output_is_strict_json_when_a_value_is_nan(tmp_path):
         raise AssertionError(f"non-JSON token {token} in the compare output")
 
     payload = json.loads(stdout.getvalue(), parse_constant=reject)
-    assert code == 0 and stderr.getvalue() == ""
-    assert payload["changes"]["features"]["changed"][_hid(1)]["center"] == {
-        "left": ["NaN", 10.0, 2.0], "right": ["Infinity", 10.0, 2.0],
-    }
+    assert code == 2 and stderr.getvalue() == ""
+    assert payload["status"] == "error"
+    assert "spatial.json is not strict JSON: features[0].center[0] is NaN" in payload["message"]
+
+
+@pytest.mark.parametrize("bad_side", ["left", "right"])
+@pytest.mark.parametrize("value", ["800", [800.0], {"mm3": 800.0}], ids=["string", "list", "mapping"])
+def test_scalar_metric_that_is_not_a_number_names_object_metric_and_run(tmp_path, value, bad_side):
+    left, right = _runs(tmp_path, bad_side, _GOOD, {"features": [_hole(1, 10.0)], "objects": [_plate(volume=value)]})
+
+    with pytest.raises(ValueError) as raised:
+        compare_runs(left, right)
+
+    message = str(raised.value)
+    assert message.startswith(f"obj.plate mass_properties.volume ({bad_side} run) must be a finite number")
