@@ -115,7 +115,9 @@ def _hole(feature_id, center, axis=(0, 0, 1)):
     [
         ("axis", _hole("feat.b", [10, 10, 2], axis=[True, False, False])),
         ("axis", _hole("feat.b", [10, 10, 2], axis=[0, 0, "1"])),
-        ("center", _hole("feat.b", [math.nan, 10, 2])),
+        # A NaN center can no longer arrive: spatial.json holding NaN is
+        # rejected when read (ADR 0084, tests/test_check_vector_inputs.py).
+        ("center", _hole("feat.b", [None, 10, 2])),
     ],
 )
 def test_feature_alignment_names_the_bad_field_and_other_checks_run(tmp_path, field, bad_hole):

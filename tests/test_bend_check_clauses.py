@@ -36,7 +36,8 @@ def _evaluate(tmp_path: Path, rows: list[dict], check: dict, capsys) -> dict:
     spatial = {"objects": [{"label": "bracket"}]}
     (run_dir / "spatial.json").write_text(json.dumps(spatial), encoding="utf-8")
     (run_dir / "diagnostics.json").write_text(json.dumps({"status": "ok", "exports": []}), encoding="utf-8")
-    # json.dumps writes a NaN row value as the NaN token, which cadx reads back.
+    # json.dumps writes a NaN row value as the NaN token, which cadx rejects
+    # when it reads bends.json (ADR 0084).
     (run_dir / "bends.json").write_text(json.dumps({"bends": rows}), encoding="utf-8")
     requirements = tmp_path / "requirements.yaml"
     requirements.write_text(yaml.safe_dump({"checks": [{"id": "b", "type": "bend", **check}]}), encoding="utf-8")
@@ -70,10 +71,8 @@ def test_row_stating_zero_inside_radius_matches_zero(tmp_path, capsys):
         (True, 1, "not a number"),
         ("90", 90, "not a number"),
         ("abc", 90, "not a number"),
-        (NAN, 90, "not finite"),
-        (INF, 90, "not finite"),
     ],
-    ids=["bool", "numeric-string", "string", "nan", "inf"],
+    ids=["bool", "numeric-string", "string"],
 )
 @pytest.mark.parametrize("field", ["angle", "inside_radius"])
 def test_malformed_row_value_fails_naming_the_row(tmp_path, capsys, field, value, check_value, reason):
@@ -82,6 +81,17 @@ def test_malformed_row_value_fails_naming_the_row(tmp_path, capsys, field, value
     assert record["status"] == "fail"
     assert f"bends.json row 1 {field}" in record["error"]
     assert reason in record["error"]
+
+
+@pytest.mark.parametrize(("value", "token"), [(NAN, "NaN"), (INF, "Infinity")], ids=["nan", "inf"])
+@pytest.mark.parametrize("field", ["angle", "inside_radius"])
+def test_non_finite_row_value_makes_the_bend_table_unreadable(tmp_path, capsys, field, value, token):
+    """ADR 0084: a bends.json holding NaN or Infinity is not strict JSON."""
+
+    record = _evaluate(tmp_path, [BEND, {**BEND, field: value}], {field: 90, "tolerance": 0.5}, capsys)
+    assert record["status"] == "fail"
+    assert record["error"].startswith("no bend table: ")
+    assert f"bends[1].{field} is {token}" in record["error"]
 
 
 def test_malformed_row_value_is_ignored_without_its_clause(tmp_path, capsys):
@@ -97,8 +107,8 @@ def test_non_finite_check_value_is_named(tmp_path, capsys, field, value):
     check = {"angle": 90, field: value}
     record = _evaluate(tmp_path, [BEND], check, capsys)
     assert record["status"] == "fail"
-    assert f"bend {field}" in record["error"]
-    assert "not finite" in record["error"]
+    # ADR 0084: requirement validation rejects it before check_bend runs.
+    assert f"key {field!r} must be a finite number; got {value!r}" in record["error"]
 
 
 def test_boolean_check_value_is_rejected(tmp_path, capsys):

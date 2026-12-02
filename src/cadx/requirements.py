@@ -7,11 +7,12 @@ one check entry against its key table before the evaluator dispatches it.
 from __future__ import annotations
 
 import difflib
+from math import isfinite
 from pathlib import Path
 from typing import Any, cast
 
 from cadx.dfm import RULES
-from cadx.files import RequirementsFileError, load_requirements
+from cadx.files import RequirementsFileError, find_non_finite, load_requirements
 
 
 # --- Requirement validation (ADR 0060) ---------------------------------------
@@ -19,7 +20,9 @@ from cadx.files import RequirementsFileError, load_requirements
 # A value kind is one of the strings in ``_KIND_NAMES`` or ``"any"``, a tuple
 # of allowed literal values (an enumeration), or a nested ``_Schema`` for a
 # mapping. A trailing ``?`` also accepts ``null``; it is used only where the
-# evaluator already reads ``null`` as "absent".
+# evaluator already reads ``null`` as "absent". Every number must be finite
+# (ADR 0084): a ``number`` value is judged by its kind, and the kinds that do
+# not type their contents (``_UNTYPED_KINDS``) are searched to any depth.
 
 _KIND_NAMES = {
     "number": "a number",
@@ -29,6 +32,7 @@ _KIND_NAMES = {
     "pair": "a list of two items",
     "mapping": "a mapping",
 }
+_UNTYPED_KINDS = ("any", "list", "pair", "mapping")
 
 
 class _Schema:
@@ -38,7 +42,9 @@ class _Schema:
     names keys of which at least one must be present. ``items`` maps a
     list-valued key to the kind of each of its entries. ``min_items`` maps a
     list-valued key to the fewest entries with which the check still asserts
-    something (ADR 0078).
+    something (ADR 0078). ``unwalked`` names keys whose untyped value is not
+    searched for non-finite numbers (ADR 0084), because nothing reads it or
+    it is judged elsewhere.
     """
 
     def __init__(
@@ -48,6 +54,7 @@ class _Schema:
         one_of: tuple[str, ...] = (),
         items: dict[str, Any] | None = None,
         min_items: dict[str, int] | None = None,
+        unwalked: tuple[str, ...] = (),
     ) -> None:
         self.required = required or {}
         # Free-text annotations are accepted everywhere (ADR 0060 decision 6).
@@ -55,6 +62,8 @@ class _Schema:
         self.one_of = one_of
         self.items = items or {}
         self.min_items = min_items or {}
+        # The annotations are never read or echoed into a record.
+        self.unwalked = {"description", "note", *unwalked}
 
     @property
     def allowed(self) -> list[str]:
@@ -170,6 +179,9 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
 # that states another unit would be judged in the wrong one.
 _REQUIREMENTS_SCHEMA = _Schema(
     optional={"checks": "list?", "units": ("mm",), "intent": "any", "assumptions": "any"},
+    # Each check is judged alone by validate_check, so that one bad number
+    # fails one check, not the file.
+    unwalked=("checks", "intent", "assumptions"),
 )
 
 # The routed check types, in the order the unknown-type error lists them.
@@ -193,8 +205,11 @@ def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
         return f"{name} must be one of {', '.join(repr(option) for option in kind)}; got {value!r}"
     if isinstance(kind, _Schema):
         kind = "mapping"
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "number" and is_number and not isfinite(value):
+        return _non_finite_message(name, value)
     ok = {
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "number": is_number,
         "string": isinstance(value, str),
         "bool": isinstance(value, bool),
         "list": isinstance(value, list),
@@ -202,6 +217,24 @@ def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
         "mapping": isinstance(value, dict),
     }[kind]
     return None if ok else f"{name} must be {_KIND_NAMES[kind]}; got {value!r}"
+
+
+def _non_finite_message(name: str, value: float) -> str:
+    return f"{name} must be a finite number; got {value!r}"
+
+
+def _untyped_problem(name: str, value: Any, kind: Any) -> str | None:
+    """Return the first non-finite number in an untyped ``value`` (ADR 0084).
+
+    An infinite bound or tolerance makes a comparison pass vacuously, NaN
+    makes every comparison false, and either one echoed into ``checks.json``
+    is not JSON. ``name`` starts the location: ``key 'support'[2][0]``.
+    """
+
+    if not (isinstance(kind, str) and kind.rstrip("?") in _UNTYPED_KINDS):
+        return None
+    found = find_non_finite(value, name)
+    return None if found is None else _non_finite_message(*found)
 
 
 def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list[str]:
@@ -237,6 +270,10 @@ def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list
             continue
         if isinstance(kind, _Schema):
             problems.extend(f"{key}: {nested}" for nested in _schema_problems(entry[key], kind, key))
+        elif key not in schema.items and key not in schema.unwalked:
+            untyped = _untyped_problem(f"key {key!r}", entry[key], kind)
+            if untyped is not None:
+                problems.append(untyped)
         # The kind check above guarantees a min_items key holds a list.
         minimum = schema.min_items.get(key, 0)
         if minimum and len(entry[key]) < minimum:
@@ -279,7 +316,7 @@ def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
         if not isinstance(item, dict):
             return [f"{label} must be a mapping; got {item!r}"]
         return [f"{label}: {problem}" for problem in _schema_problems(item, kind, "a feature selector")]
-    problem = _kind_problem(label, item, kind)
+    problem = _kind_problem(label, item, kind) or _untyped_problem(label, item, kind)
     return [problem] if problem else []
 
 

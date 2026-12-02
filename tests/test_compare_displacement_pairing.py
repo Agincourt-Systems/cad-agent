@@ -265,8 +265,10 @@ def test_resized_and_moved_holes_keep_the_id_pairing(tmp_path):
 
 
 def test_record_with_an_unusable_center_pairs_only_by_its_id(tmp_path):
-    # Pass one cannot pair hole 1 (y differs); pass two must not use its NaN.
-    left = [_hole(1, 0.0, center=[float("nan"), 50.0, 2.0]), _hole(2, 30.0)]
+    # Pass one cannot pair hole 1 (y differs); pass two must not use its
+    # center. NaN can no longer be read from spatial.json (ADR 0084), so the
+    # unusable component is null.
+    left = [_hole(1, 0.0, center=[None, 50.0, 2.0]), _hole(2, 30.0)]
     right = [_hole(1, 31.0), _hole(2, 0.5)]
     features = _features(tmp_path, left, right)
 

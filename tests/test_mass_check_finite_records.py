@@ -58,8 +58,6 @@ def test_empty_support_fails_with_a_named_error(tmp_path, capsys):
 @pytest.mark.parametrize(
     ("point", "reason"),
     [
-        ([INF, 0], "not finite"),
-        ([0, NAN], "not finite"),
         ([0], "1 components"),
         ([0, 0, 0], "3 components"),
         ([True, 0], "not a number"),
@@ -67,7 +65,7 @@ def test_empty_support_fails_with_a_named_error(tmp_path, capsys):
         ("ab", "not a sequence"),
         (5, "not a sequence"),
     ],
-    ids=["inf", "nan", "one", "three", "bool", "strings", "string", "scalar"],
+    ids=["one", "three", "bool", "strings", "string", "scalar"],
 )
 def test_bad_support_point_is_named(tmp_path, capsys, point, reason):
     support = [[0, 0], [10, 0], point]
@@ -77,14 +75,23 @@ def test_bad_support_point_is_named(tmp_path, capsys, point, reason):
     assert reason in record["error"]
 
 
+@pytest.mark.parametrize(("point", "location"), [([INF, 0], "[2][0]"), ([0, NAN], "[2][1]")], ids=["inf", "nan"])
+def test_non_finite_support_point_fails_validation(tmp_path, capsys, point, location):
+    # ADR 0084: requirement validation rejects it before check_stability runs.
+    support = [[0, 0], [10, 0], point]
+    record = _evaluate(tmp_path, [{"id": "s", "type": "stability", "support": support}], capsys)["s"]
+    assert record["status"] == "fail"
+    assert f"key 'support'{location} must be a finite number" in record["error"]
+
+
 @pytest.mark.parametrize("field", ["min_margin", "com_height", "min_tip_angle_deg"])
 @pytest.mark.parametrize("value", [INF, -INF, NAN], ids=["inf", "-inf", "nan"])
 def test_non_finite_stability_scalar_is_named(tmp_path, capsys, field, value):
     check = {"id": "s", "type": "stability", "support": SQUARE, "com_height": 10, field: value}
     record = _evaluate(tmp_path, [check], capsys)["s"]
     assert record["status"] == "fail"
-    assert f"stability {field}" in record["error"]
-    assert "not finite" in record["error"]
+    # ADR 0084: requirement validation rejects it before check_stability runs.
+    assert f"key {field!r} must be a finite number; got {value!r}" in record["error"]
 
 
 @pytest.mark.parametrize("value", [INF, NAN], ids=["inf", "nan"])
@@ -92,7 +99,7 @@ def test_non_finite_center_of_mass_tolerance_is_named(tmp_path, capsys, value):
     check = {"id": "c", "type": "center_of_mass", "expected": [5, 5, 2], "tolerance": value}
     record = _evaluate(tmp_path, [check], capsys)["c"]
     assert record["status"] == "fail"
-    assert "center_of_mass tolerance" in record["error"]
+    assert f"key 'tolerance' must be a finite number; got {value!r}" in record["error"]
 
 
 def test_margin_that_overflows_is_an_error(tmp_path, capsys):
