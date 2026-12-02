@@ -321,8 +321,9 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   nearest old one, can be read as the shorter move; a pattern moved by exactly
   its pitch pairs its coincident features geometrically (one removed, one
   added); a rotation is not modelled. The pass is an exact assignment,
-  O(N³) in the group size: 0.6 to 3 s for a 500-feature group, on top of
-  about 3.5 s for the geometric pass. A group whose assignment would have
+  O(N³) in the group size: 0.6 to 3 s for a 500-feature group. The
+  geometric pass looks candidates up in a hash grid, so its cost grows
+  about linearly: 0.1 s at 500 features and 0.3 s at 2,000. A group whose assignment would have
   more than 500 rows (left records plus right records minus the ids in both
   runs) is paired by id instead, as before ADR 0080, so the cost stays
   bounded; the result is the same unless the edit renumbered that group.

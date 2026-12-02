@@ -10,7 +10,8 @@ README "Comparing runs" section.
 from __future__ import annotations
 
 import json
-from math import inf, isclose, isfinite
+from itertools import product
+from math import floor, frexp, inf, isclose, isfinite
 from pathlib import Path
 from typing import Any
 
@@ -270,6 +271,129 @@ def _changed_fields(old: dict[str, Any], new: dict[str, Any], detected_pair: boo
     }
 
 
+# Pass one compares only records whose locating facts are all within the
+# tolerance of each other, so it looks them up in a hash grid instead of
+# comparing every left record with every right one. The grid is keyed on the
+# first ``_INDEX_DIMENSIONS`` components of the locating facts (the center
+# first); ``_pair_distance`` then decides each pair found, so the index only
+# has to return a superset of the candidates.
+_INDEX_DIMENSIONS = 3
+
+
+def _locating_key(feature: dict[str, Any]) -> tuple[tuple[tuple[str, int], ...], list[float]] | None:
+    """The record's locating signature and index point, or ``None``.
+
+    The signature names each locating fact present and its length; two
+    records can be candidates only when their signatures are equal, because a
+    fact present on one side only, or of another length, makes
+    ``_pair_distance`` reject the pair. ``None`` means the record can pair
+    with nothing: a fact is not numbers, or not finite. The point holds the
+    first components of the facts, a line direction (``axis``) by absolute
+    value, since it is compared up to sign.
+    """
+
+    signature: list[tuple[str, int]] = []
+    point: list[float] = []
+    for key in _LOCATING_FACTS:
+        if key not in feature:
+            continue
+        values = _numbers(feature[key])
+        if values is None or any(_non_finite(value) for value in values):
+            return None
+        signature.append((key, len(values)))
+        point.extend([abs(value) for value in values] if key in _LOCATING_LINES else values)
+    return tuple(signature), point[:_INDEX_DIMENSIONS]
+
+
+def _magnitude_class(point: list[float]) -> int:
+    """``e`` such that the point's largest component lies in ``[2**(e-1), 2**e)``; 0 below 1."""
+
+    return max(frexp(max(abs(value) for value in point))[1], 0)
+
+
+def _cell_size(magnitude_class: int) -> float:
+    """Grid cell size for one magnitude class.
+
+    The ``math.isclose`` bound grows with the values, so the cell does too.
+    Two records within the tolerance are at most one class apart, and when
+    the indexed record is in class ``e`` (below ``2**e``) the other is below
+    ``2**e / (1 - rel)``, since their largest components differ by at most
+    ``rel`` times the larger. Their components therefore differ by at most
+    ``max(rel * 2**e / (1 - rel), abs)``, and the query point falls in the
+    indexed record's cell or a neighbour. The factor 1.001 keeps rounding in
+    the division from moving a boundary pair two cells apart.
+    """
+
+    relative, absolute = TOLERANCE["relative"], TOLERANCE["absolute"]
+    return max(absolute, relative * 2.0**magnitude_class / (1.0 - relative)) * 1.001
+
+
+def _cell(point: list[float], size: float) -> tuple[int, ...]:
+    return tuple(floor(value / size) for value in point)
+
+
+def _geometric_candidates(
+    left: dict[str, dict[str, Any]], right: dict[str, dict[str, Any]]
+) -> list[tuple[float, str, str]]:
+    """Every ``(distance, left id, right id)`` with a pass-one distance.
+
+    The same set as comparing every left record with every right record of
+    the same kind and object, found through a hash grid per
+    ``(kind, source_object, signature)`` and magnitude class: each left record
+    looks in its own class and the two adjacent ones, in the 3**d cells
+    around its point.
+    """
+
+    # Group keys come from JSON and may be unhashable (a list); those are
+    # matched with ``==`` in a list, as ``_displacement_pairs`` does.
+    hashed: dict[Any, dict[int, dict[tuple[int, ...], list[str]]]] = {}
+    unhashable: list[tuple[Any, dict[int, dict[tuple[int, ...], list[str]]]]] = []
+
+    def classes_of(key: Any, create: bool) -> dict[int, dict[tuple[int, ...], list[str]]] | None:
+        try:
+            return hashed.setdefault(key, {}) if create else hashed.get(key)
+        except TypeError:
+            for other, classes in unhashable:
+                if other == key:
+                    return classes
+            if not create:
+                return None
+            unhashable.append((key, {}))
+            return unhashable[-1][1]
+
+    for right_id, new in right.items():
+        located = _locating_key(new)
+        if located is None:
+            continue
+        signature, point = located
+        classes = classes_of((new.get("kind"), new.get("source_object"), signature), True)
+        assert classes is not None
+        magnitude = _magnitude_class(point)
+        classes.setdefault(magnitude, {}).setdefault(_cell(point, _cell_size(magnitude)), []).append(right_id)
+
+    candidates: list[tuple[float, str, str]] = []
+    for left_id, old in left.items():
+        located = _locating_key(old)
+        if located is None:
+            continue
+        signature, point = located
+        classes = classes_of((old.get("kind"), old.get("source_object"), signature), False)
+        if not classes:
+            continue
+        magnitude = _magnitude_class(point)
+        for neighbour_class in (magnitude - 1, magnitude, magnitude + 1):
+            cells = classes.get(neighbour_class)
+            if cells is None:
+                continue
+            home = _cell(point, _cell_size(neighbour_class))
+            for offset in product((-1, 0, 1), repeat=len(home)):
+                for right_id in cells.get(tuple(c + o for c, o in zip(home, offset, strict=True)), ()):
+                    distance = _pair_distance(old, right[right_id])
+                    if distance is not None:
+                        candidates.append((distance, left_id, right_id))
+    return candidates
+
+
 def _geometric_pairs(
     left: dict[str, dict[str, Any]], right: dict[str, dict[str, Any]]
 ) -> list[tuple[str, str]]:
@@ -280,18 +404,10 @@ def _geometric_pairs(
     order.
     """
 
-    candidates: list[tuple[float, str, str]] = []
-    for left_id, old in left.items():
-        for right_id, new in right.items():
-            if (old.get("kind"), old.get("source_object")) != (new.get("kind"), new.get("source_object")):
-                continue
-            distance = _pair_distance(old, new)
-            if distance is not None:
-                candidates.append((distance, left_id, right_id))
     pairs: list[tuple[str, str]] = []
     used_left: set[str] = set()
     used_right: set[str] = set()
-    for _, left_id, right_id in sorted(candidates):
+    for _, left_id, right_id in sorted(_geometric_candidates(left, right)):
         if left_id in used_left or right_id in used_right:
             continue
         used_left.add(left_id)
