@@ -2,7 +2,8 @@
 
 An unknown key, a missing required key, or a value of the wrong kind fails
 that one check with an error that names the key; the other checks still
-evaluate, and an unknown ``type`` still raises. Kernel-free and in-process.
+evaluate. An unknown ``type`` fails the same way (ADR 0078). Kernel-free and
+in-process.
 """
 
 from __future__ import annotations
@@ -280,16 +281,25 @@ def test_invalid_parametric_sub_check_fails_before_any_set_runs(tmp_path):
 
 
 @pytest.mark.parametrize("sub_type", ["bogus", "symmetry"])
-def test_parametric_sub_check_of_unknown_type_raises(tmp_path, sub_type):
+def test_parametric_sub_check_of_unknown_type_fails_the_parametric_check(tmp_path, sub_type):
     check = {"id": "stack", "type": "parametric", "params": [{}], "checks": [{"id": "s", "type": sub_type}]}
-    with pytest.raises(ValueError, match=sub_type):
-        _evaluate(tmp_path, [check])
+    record = _evaluate(tmp_path, [check, _GOOD])
+
+    assert record["stack"]["status"] == "fail"
+    assert "checks[0] ('s'): " in record["stack"]["error"] and repr(sub_type) in record["stack"]["error"]
+    assert "sets" not in record["stack"]
+    assert record["good"]["status"] == "pass"
 
 
 @pytest.mark.parametrize("check_type", ["symmetry", "visual", "bogus"])
-def test_unknown_type_still_raises(tmp_path, check_type):
-    with pytest.raises(ValueError, match=check_type):
-        _evaluate(tmp_path, [{"id": "x", "type": check_type, "anything": 1}])
+def test_unknown_type_fails_alone(tmp_path, check_type):
+    """ADR 0078: an unknown type is an invalid check, not an abort."""
+
+    record = _evaluate(tmp_path, [{"id": "x", "type": check_type, "anything": 1}, _GOOD])
+
+    assert record["x"]["status"] == "fail"
+    assert repr(check_type) in record["x"]["error"]
+    assert record["good"]["status"] == "pass"
 
 
 def _readme_checks() -> list[dict]:

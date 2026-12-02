@@ -14,16 +14,6 @@ from cadx.dfm import RULES
 from cadx.files import RequirementsFileError, load_requirements
 
 
-class UnsupportedCheckType(ValueError):
-    """A requirement names a ``type`` the evaluator does not implement.
-
-    Kept distinct from the per-check guard in
-    :func:`cadx.evaluate._evaluate_check`: an unknown type aborts the
-    evaluation with a ``ValueError`` naming it, which is the documented
-    contract (README, ADR 0020).
-    """
-
-
 # --- Requirement validation (ADR 0060) ---------------------------------------
 #
 # A value kind is one of the strings in ``_KIND_NAMES`` or ``"any"``, a tuple
@@ -46,8 +36,9 @@ class _Schema:
 
     ``required`` and ``optional`` map each key to its value kind. ``one_of``
     names keys of which at least one must be present. ``items`` maps a
-    list-valued key to the kind of each of its entries. ``nonempty`` names
-    list-valued keys whose empty list would leave the check asserting nothing.
+    list-valued key to the kind of each of its entries. ``min_items`` maps a
+    list-valued key to the fewest entries with which the check still asserts
+    something (ADR 0078).
     """
 
     def __init__(
@@ -56,14 +47,14 @@ class _Schema:
         optional: dict[str, Any] | None = None,
         one_of: tuple[str, ...] = (),
         items: dict[str, Any] | None = None,
-        nonempty: tuple[str, ...] = (),
+        min_items: dict[str, int] | None = None,
     ) -> None:
         self.required = required or {}
         # Free-text annotations are accepted everywhere (ADR 0060 decision 6).
         self.optional = {**(optional or {}), "description": "any", "note": "any"}
         self.one_of = one_of
         self.items = items or {}
-        self.nonempty = nonempty
+        self.min_items = min_items or {}
 
     @property
     def allowed(self) -> list[str]:
@@ -110,7 +101,8 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
         optional={"tolerance": "number", "diameter_tolerance": "number"},
         items={"features": _SELECTOR},
     ),
-    "interference": _Schema(optional={"between": "list", "tolerance": "number"}),
+    # Fewer than two objects leave no pair to measure (ADR 0078).
+    "interference": _Schema(optional={"between": "list", "tolerance": "number"}, min_items={"between": 2}),
     "center_of_mass": _Schema(
         optional={
             "target": "string",
@@ -132,7 +124,7 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
     "view_cone": _Schema(
         required={"apex": "any", "axis": "list", "half_angle_deg": "number", "targets": "list"},
         optional={"occluders": "list?"},
-        nonempty=("targets",),
+        min_items={"targets": 1},
     ),
     "bend": _Schema(
         optional={
@@ -161,13 +153,14 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
             "blank_width": "number?",
         },
         items={"rules": _DFM_RULE},
-        nonempty=("rules",),
+        min_items={"rules": 1},
     ),
+    # Without sub-checks every set whose run succeeds would pass (ADR 0078).
     "parametric": _Schema(
-        required={"params": "list"},
-        optional={"checks": "list", "fail_on_range_violation": "bool"},
+        required={"params": "list", "checks": "list"},
+        optional={"fail_on_range_violation": "bool"},
         items={"params": "mapping", "checks": _SUB_CHECK},
-        nonempty=("params",),
+        min_items={"params": 1, "checks": 1},
     ),
 }
 
@@ -178,6 +171,11 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
 _REQUIREMENTS_SCHEMA = _Schema(
     optional={"checks": "list?", "units": ("mm",), "intent": "any", "assumptions": "any"},
 )
+
+# The routed check types, in the order the unknown-type error lists them.
+KNOWN_CHECK_TYPES = tuple(sorted(_CHECK_SCHEMAS))
+# Named by the design specification but not implemented; reported as such.
+_UNIMPLEMENTED_TYPES = ("symmetry", "visual")
 
 
 def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
@@ -210,8 +208,7 @@ def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list
     """Validate one mapping against ``schema``; return every problem found.
 
     ``label`` names the mapping in the allowed-keys message (``"dimension"``,
-    ``"selector"``). Raises :class:`UnsupportedCheckType` only for a parametric
-    sub-check of an unknown type.
+    ``"selector"``).
     """
 
     problems: list[str] = []
@@ -240,8 +237,16 @@ def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list
             continue
         if isinstance(kind, _Schema):
             problems.extend(f"{key}: {nested}" for nested in _schema_problems(entry[key], kind, key))
-        if key in schema.nonempty and not entry[key]:
-            problems.append(f"key {key!r} is an empty list; there is nothing to check")
+        # The kind check above guarantees a min_items key holds a list.
+        minimum = schema.min_items.get(key, 0)
+        if minimum and len(entry[key]) < minimum:
+            count = len(entry[key])
+            problems.append(
+                f"key {key!r} is an empty list; there is nothing to check"
+                if count == 0
+                else f"key {key!r} has {count} item{'s' if count != 1 else ''}; "
+                f"at least {minimum} are needed, or there is nothing to check"
+            )
         if key in schema.items:
             for index, item in enumerate(entry[key]):
                 problems.extend(_item_problems(item, schema.items[key], f"{key}[{index}]"))
@@ -254,7 +259,7 @@ def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
     """Validate one entry of a list-valued key; ``label`` is e.g. ``rules[0]``."""
 
     if kind == _SUB_CHECK:
-        error = validate_check(item, nested=True)
+        error = validate_check(item)
         if error is None:
             return []
         name = item.get("id") if isinstance(item, dict) else None
@@ -278,13 +283,26 @@ def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
     return [problem] if problem else []
 
 
-def validate_check(check: Any, nested: bool = False) -> str | None:
+def _unknown_type_error(check_type: Any) -> str:
+    """Name an unrouted ``type``, suggest a close known one, list the known ones."""
+
+    known = f"known types: {', '.join(KNOWN_CHECK_TYPES)}"
+    if check_type in _UNIMPLEMENTED_TYPES:
+        return f"check type {check_type!r} is specified but not implemented; {known}"
+    close = []
+    if isinstance(check_type, str):
+        close = difflib.get_close_matches(check_type, KNOWN_CHECK_TYPES, n=1, cutoff=0.6)
+    hint = f" (did you mean {close[0]!r}?)" if close else ""
+    return f"unknown check type {check_type!r}{hint}; {known}"
+
+
+def validate_check(check: Any) -> str | None:
     """Validate one requirement entry against ``_CHECK_SCHEMAS`` (ADR 0060).
 
     Returns ``None`` when the entry is valid, or one error string naming every
-    problem. A ``type`` missing from the table returns ``None`` so dispatch
-    raises :class:`UnsupportedCheckType` as before; inside a parametric check
-    (``nested``) such a sub-check raises here, before any set runs.
+    problem. A ``type`` missing from the table is such a problem (ADR 0078),
+    so the entry fails alone like any other invalid check; as a parametric
+    sub-check it fails the parametric check before any set runs.
     """
 
     if not isinstance(check, dict):
@@ -292,13 +310,12 @@ def validate_check(check: Any, nested: bool = False) -> str | None:
     missing = [key for key in ("id", "type") if key not in check]
     if missing:
         return f"check is missing required key(s) {missing}"
-    schema = _CHECK_SCHEMAS.get(check["type"])
-    if schema is None:
-        if nested:
-            raise UnsupportedCheckType(f"unsupported check type {check['type']!r}")
-        return None
+    check_type = check["type"]
+    # isinstance first: an unhashable type (a list) cannot be looked up.
+    if not isinstance(check_type, str) or check_type not in _CHECK_SCHEMAS:
+        return _unknown_type_error(check_type)
     body = {key: value for key, value in check.items() if key not in ("id", "type")}
-    problems = _schema_problems(body, schema, str(check["type"]))
+    problems = _schema_problems(body, _CHECK_SCHEMAS[check_type], check_type)
     return "; ".join(problems) if problems else None
 
 

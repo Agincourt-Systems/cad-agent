@@ -133,15 +133,14 @@ def test_check_without_id_or_type_fails_with_positional_id(tmp_path):
     assert "type" in result["by_id"]["typeless"]["error"]
 
 
-def test_unknown_check_type_still_raises(tmp_path):
-    """The documented contract for an unknown ``type`` is a ValueError naming it."""
+def test_unknown_check_type_fails_alone(tmp_path):
+    """An unknown ``type`` fails that check with an error naming it (ADR 0078)."""
 
-    run_dir = _run_dir(tmp_path)
-    requirements = tmp_path / "requirements.yaml"
-    requirements.write_text(json.dumps({"checks": [{"id": "x", "type": "bogus"}]}), encoding="utf-8")
+    result = _evaluate(tmp_path, [{"id": "x", "type": "bogus"}, _GOOD])
 
-    with pytest.raises(ValueError, match="bogus"):
-        evaluate_run(run_dir, requirements)
+    assert result["by_id"]["x"]["status"] == "fail"
+    assert "unknown check type 'bogus'" in result["by_id"]["x"]["error"]
+    assert result["by_id"]["good"]["status"] == "pass"
 
 
 def test_alignment_names_the_feature_that_has_no_axis(tmp_path):

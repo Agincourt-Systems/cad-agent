@@ -149,3 +149,76 @@ Failure:
   changes its result.
 - An existing test changes an assertion for a reason other than decisions
   1 to 8.
+
+## After Action Report
+
+Red: `tests/test_evaluation_entry_contract.py` has 30 kernel-free tests.
+Against the code before the change, 23 failed for the intended reasons: an
+unknown type raised (`cadx evaluate` printed `{"status": "error"}` and no
+`checks.json`), the loop stopped with `status: "error"`, `parametric` with
+`checks: []` ran its sets, `between: ["obj.left"]` passed, and an earlier
+`checks.json` and `report.md` survived every error path. The 7 that passed
+pin behavior that must not change: `params: []` already failed, an
+`interference` with two or more objects still evaluates, a sweep of only
+known non-parametric checks is still a file error, a missing run directory
+raises before touching anything, a successful evaluation replaces the old
+result, and a sweep error leaves `checks.json` alone.
+
+Against the success criteria:
+
+- Unknown type beside a valid check: `cadx evaluate` exits 1, stderr empty,
+  `checks.json` written; the record is `status: "fail"` with `unknown check
+  type 'dimenson' (did you mean 'dimension'?); known types: bend, ...,
+  view_cone`; `symmetry` and `visual` say "is specified but not
+  implemented"; a non-string or unhashable type is reported by `repr`; the
+  valid check passes; `report.md` prints the error. Met.
+- A parametric sub-check of unknown type fails the parametric check, no
+  `sets`, and an earlier sweep directory is untouched. `cadx sweep` exits 1
+  with the error in `sweeps[0]` and creates no `sweeps/`; a misspelt
+  `type: parametrc` and a non-mapping entry fail in `sweep` while a valid
+  `dimension` is skipped. `cadx loop --max-iterations 2` exits 1 with
+  `reason: max_iterations` and an empty stderr; the agent's
+  `CADX_CHECKS_PATH` names a `checks.json` holding the unknown-type error
+  beside the passing check. Met.
+- `parametric` with `checks: []`, without `checks`, or with `checks: []` and
+  `fail_on_range_violation: true`, and `interference` with `between: []` or
+  one object, fail with the error and run nothing. Met.
+- A requirements file that is empty of checks, has an unknown key, does not
+  parse, or is missing; a run without `spatial.json`; and an unreadable
+  `spatial.json` each leave no `checks.json` or `report.md`. `cadx sweep`
+  with a file error leaves both. Met.
+- Gates: fast suite 777 passed, 22 skipped; `ruff check src tests` and
+  `python3 -m mypy` clean. The kernel files `tests/test_parametric*.py`,
+  `tests/test_loop*.py`, `tests/test_graceful_evaluation.py`,
+  `tests/test_check_expressiveness.py`, `tests/test_rom_enforcement.py`,
+  `tests/test_kinematic_joints.py`, `tests/test_end_to_end_agent_loop.py`,
+  `tests/test_cli_contract.py`, `tests/test_evaluator_robustness.py`,
+  `tests/test_requirements_validation.py`, and `tests/test_module_layout.py`
+  run together: 207 passed. `UnsupportedCheckType` now appears only in two
+  comments that record its removal. Met.
+
+Failure criteria: none triggered. No requirements file in the repository,
+README, or tests uses a `parametric` check without sub-checks or an
+`interference` `between` shorter than two, except the one test below. Six
+existing tests changed their assertions, each because decision 1, 2, 3, or 6
+reverses the behavior they pinned:
+
+- `tests/test_evaluator_robustness.py::test_unknown_check_type_still_raises`
+  became `test_unknown_check_type_fails_alone` (decision 1).
+- `tests/test_requirements_validation.py::test_unknown_type_still_raises`
+  and `::test_parametric_sub_check_of_unknown_type_raises` now assert a
+  failing record (decisions 1 and 2).
+- `tests/test_parametric.py::test_unknown_check_type_errors` reads the error
+  from `checks.json` and asserts an empty stderr (decision 1).
+- `tests/test_module_layout.py::test_cadx_evaluate_public_names_evaluate_a_run`
+  no longer imports `UnsupportedCheckType` and reads the sub-check error
+  from `checks.json` (decision 3).
+- `tests/test_check_expressiveness.py::test_interference_with_one_object_reports_no_pair`
+  kept its assertions but reaches the "fewer than two objects" path through
+  a one-object run instead of `between: ["obj.left"]`, which decision 6 makes
+  invalid.
+
+Not done, by scope: `interference` without `between` on a run with fewer
+than two objects still passes with `fallback_reason: "fewer than two objects
+selected; no pair to measure"`. The rule of decision 6 applies, but the
+check function is in `object_checks.py`, which this ADR does not edit.

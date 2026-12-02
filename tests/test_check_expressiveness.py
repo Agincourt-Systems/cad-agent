@@ -99,7 +99,13 @@ def test_interference_with_unreadable_diagnostics_says_so(tmp_path):
 
 
 def test_interference_with_one_object_reports_no_pair(tmp_path):
-    record = _evaluate(tmp_path, [{"id": "i", "type": "interference", "between": ["obj.left"]}])["i"]
+    # A `between` of one object is an invalid check (ADR 0078), so the run
+    # itself has one object.
+    run_dir = _run_dir(tmp_path)
+    spatial = json.loads((run_dir / "spatial.json").read_text(encoding="utf-8"))
+    spatial["objects"] = spatial["objects"][:1]
+    (run_dir / "spatial.json").write_text(json.dumps(spatial), encoding="utf-8")
+    record = _evaluate(tmp_path, [{"id": "i", "type": "interference"}], run_dir=run_dir)["i"]
 
     assert record["method"] == "aabb"
     assert "fewer than two" in record["fallback_reason"]

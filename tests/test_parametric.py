@@ -217,7 +217,7 @@ checks:
 
 
 def test_unknown_check_type_errors(tmp_path):
-    """An unknown requirement type yields a clear ValueError naming the type."""
+    """An unknown requirement type fails its check with an error naming the type (ADR 0078)."""
 
     run_dir = run_width_model(tmp_path, width=40)
     requirements = write_requirements(
@@ -233,7 +233,10 @@ checks:
 
     result = run_cadx(tmp_path, "evaluate", str(run_dir), "--requirements", str(requirements))
     assert result.returncode != 0
-    assert "bogus" in result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["failed"] == ["mystery"]
+    [record] = json.loads((run_dir / "checks.json").read_text())["checks"]
+    assert "unknown check type 'bogus'" in record["error"]
 
 
 def test_readme_lists_supported_check_types():

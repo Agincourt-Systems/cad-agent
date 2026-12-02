@@ -125,7 +125,7 @@ subcommand prints `{"status": "error", "message": ...}`.
 |---|---|---|
 | `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
 | `run` | run `status` is `ok` | the run failed (`error`, `timeout`), the design file is missing, or the params file is missing or malformed |
-| `evaluate` | every check passed | at least one check failed, or an error stopped the command (including a requirements file that is missing or defines no checks) |
+| `evaluate` | every check passed | at least one check failed (a check of unknown `type` is a failed check), or an error stopped the command (including a requirements file that is missing or defines no checks); after an error no `checks.json` remains |
 | `sweep` | every parametric set passed | at least one set failed, the requirements file has no `parametric` check, or an error |
 | `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, an input file (design, params, requirements) is missing or malformed, or an error |
 | `publish` | the run was published | the hub rejected it, or an error |
@@ -173,6 +173,9 @@ holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
   creates no run directory.
 - A render error is recorded as a `render_failed` entry in the iteration's
   `warnings` and the evaluation still runs.
+- A check of unknown `type` is a failed check (ADR 0078): the evaluation's
+  `checks.json` carries its error and the agent is called as for any failed
+  check.
 - `--agent-timeout-seconds` (default 1800, 0 disables) limits each agent
   call. On timeout the agent's whole process group is killed, the agent
   record has `status: "agent_timeout"`, and the loop stops.
@@ -324,13 +327,20 @@ top-level keys are `checks` (the list of checks), `units` (only `mm`: every
 value is compared in millimeters, without conversion), and the free text
 `intent`, `assumptions`, `description`, and `note`, which are not interpreted
 (ADR 0069). `cadx evaluate` and `cadx sweep` stop with
-`{"status": "error", "message": ...}` naming the file, exit 1, and write no
-`checks.json` when the file is missing (the default `requirements.yaml`
-included), does not parse, is not a mapping, has any other top-level key, or
-defines no checks (an empty file, no `checks`, or `checks: []`). A gate with
-nothing to check never reports `pass`. For the same reason `cadx sweep`
-fails when the file has no `parametric` check. `cadx loop` raises the same
-error at its first evaluation (exit 1, with a traceback on stderr).
+`{"status": "error", "message": ...}` naming the file and exit 1 when the
+file is missing (the default `requirements.yaml` included), does not parse,
+is not a mapping, has any other top-level key, or defines no checks (an empty
+file, no `checks`, or `checks: []`). A gate with nothing to check never
+reports `pass`. For the same reason `cadx sweep` fails when the file has no
+`parametric` check. `cadx loop` checks the file before its first run and
+stops with the same error.
+
+`cadx evaluate` deletes the run's `checks.json` and `report.md` before it
+reads anything, and writes them again only when every check has been
+evaluated (ADR 0078). A command that stops with an error (a requirements
+file error, no `spatial.json`) therefore leaves no earlier result that could
+be read as current. `cadx sweep` writes no result file and leaves
+`checks.json` alone.
 
 `cadx evaluate` supports these check `type`s:
 
@@ -406,12 +416,18 @@ error at its first evaluation (exit 1, with a traceback on stderr).
   ordinary sub-checks (tolerance/stack-up studies); see `cadx sweep`.
 
 `symmetry` and `visual` are listed in the specification but are **not yet
-implemented**; a design that uses them will get a clear `ValueError`. Any other
-unknown `type` likewise raises a `ValueError` naming the type rather than silently
-passing.
+implemented**. A check of either type, or of any other unknown `type`, fails
+alone (ADR 0078) with an `error` that names the type, suggests the closest
+known type, and lists the known types, for example `unknown check type
+'dimenson' (did you mean 'dimension'?); known types: bend, ...`; for
+`symmetry` and `visual` it says `is specified but not implemented`. The other
+checks still evaluate. Inside a `parametric` check such a sub-check fails the
+parametric check before any set runs. `cadx sweep` evaluates every entry
+that is not of a known non-parametric type, so a misspelt
+`type: parametrc` fails there too instead of being skipped.
 
-A check of a known type never aborts the evaluation and never passes without
-comparing something:
+No check aborts the evaluation, and no check passes without comparing
+something:
 
 - A malformed check (a missing key, a wrong shape, a feature without the
   property the check needs, a kernel error) fails alone with an `error`, and
@@ -422,10 +438,12 @@ comparing something:
   `check[<position>]`.
 - Every check is validated against the key table below before it runs
   (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
-  required key, a value of the wrong kind, an empty list where the table says
-  non-empty, or none of the "at least one of" keys fails that check with an `error` that names the key, suggests the
-  closest allowed key, and lists the allowed keys. Sub-checks of a
-  `parametric` check are validated before any set runs.
+  required key, a value of the wrong kind, a list shorter than the table
+  says (an empty `parametric` `checks`, an `interference` `between` of fewer
+  than two objects), or none of the "at least one of" keys fails that check
+  with an `error` that names the key, suggests the closest allowed key, and
+  lists the allowed keys. Sub-checks of a `parametric` check are validated
+  before any set runs.
 - A `manufacturability` check that names an unknown rule fails, and so does a
   `stability` check that sets `min_tip_angle_deg` without a positive
   `com_height`.
@@ -449,13 +467,13 @@ selectors, `region`, and rule entries). "num" is a number (not a boolean);
 | `feature_count` | — | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
 | `feature_dimension` | `property` (str) | `equals`, `min`, `max`, `tolerance` (num); `kind` (str); `selector` (selector) | `equals`, `min`, `max` |
 | `feature_alignment` | `features` (list of 2 selectors) | `tolerance`, `diameter_tolerance` (num) | — |
-| `interference` | — | `between` (list), `tolerance` (num) | — |
+| `interference` | — | `between` (list of at least 2), `tolerance` (num) | — |
 | `center_of_mass` | — | `target` (str), `expected` (list), `region` (`min`, `max` lists), `tolerance` (num) | `expected`, `region` |
 | `stability` | `support` (list) | `target` (str), `min_margin` (num), `com_height` (num?), `min_tip_angle_deg` (num) | — |
 | `view_cone` | `apex` (point or reference), `axis` (list), `half_angle_deg` (num), `targets` (non-empty list) | `occluders` (list?) | — |
 | `bend` | — | `count`, `angle`, `inside_radius`, `tolerance` (num); `direction` (`up`, `down`); `object` (str) | `count`, `angle`, `inside_radius`, `direction` |
 | `manufacturability` | `rules` (non-empty list of rule entries) | `thickness` (num?), `material` (any), `object`, `kind` (str), `exclude_detected` (bool), `frame` (`flat`, `folded`), `blank_length`, `blank_width` (num?) | — |
-| `parametric` | `params` (non-empty list of mappings) | `checks` (list of checks), `fail_on_range_violation` (bool) | — |
+| `parametric` | `params` (non-empty list of mappings), `checks` (non-empty list of checks) | `fail_on_range_violation` (bool) | — |
 
 A selector takes `id`, `kind`, and `source_object` (all str). A
 `manufacturability` rule entry takes `rule` (required), `min` (num?),

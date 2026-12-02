@@ -100,12 +100,12 @@ def test_each_evaluator_module_imports_alone(module):
 
 
 # Uses only the names cli.py, loop.py, and the tests import from cadx.evaluate.
-# UnsupportedCheckType is defined in cadx.requirements since ADR 0076; catching
-# it under its cadx.evaluate name must still catch what the validator raises.
+# ADR 0078 removed UnsupportedCheckType: a sub-check of unknown type now fails
+# its parametric check, and the validator in cadx.requirements says why.
 _PUBLIC_NAMES_SCRIPT = """
 import json, sys
 from pathlib import Path
-from cadx.evaluate import SpatialFactsError, UnsupportedCheckType, evaluate_run, load_checks, sweep_run
+from cadx.evaluate import SpatialFactsError, evaluate_run, load_checks, sweep_run
 
 run_dir, requirements = Path(sys.argv[1]), Path(sys.argv[2])
 out = {"loaded": [check["id"] for check in load_checks(requirements)]}
@@ -118,10 +118,8 @@ except ValueError as exc:
 unknown = requirements.with_name("unknown.yaml")
 nested = {"id": "s", "type": "no_such_type"}
 unknown.write_text(json.dumps({"checks": [{"id": "p", "type": "parametric", "params": [{}], "checks": [nested]}]}))
-try:
-    evaluate_run(run_dir, unknown)
-except UnsupportedCheckType as exc:
-    out["unsupported"] = str(exc)
+evaluate_run(run_dir, unknown)
+out["unsupported"] = json.loads((run_dir / "checks.json").read_text())["checks"][0]["error"]
 out["spatial_facts_error"] = SpatialFactsError.__mro__[1].__name__
 print(json.dumps(out))
 """
@@ -153,7 +151,7 @@ def test_cadx_evaluate_public_names_evaluate_a_run(tmp_path):
     # message instead of the generic "could not evaluate check" prefix.
     assert records["holes"]["error"] == "spatial.json has no feature list: 'features' is null"
     assert "defines no parametric checks" in out["sweep_error"]
-    assert out["unsupported"] == "unsupported check type 'no_such_type'"
+    assert out["unsupported"].startswith("checks[0] ('s'): unknown check type 'no_such_type'; known types: ")
     # Not a ValueError: the reference resolvers catch ValueError, and this
     # error must pass through them to the boundary.
     assert out["spatial_facts_error"] == "Exception"
