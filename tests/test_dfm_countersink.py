@@ -217,15 +217,18 @@ def test_min_hole_diameter_still_judges_the_bore():
     ]
 
 
-def test_hole_to_bend_still_uses_the_bore_radius():
+def test_hole_to_bend_uses_the_surface_radius():
+    """ADR 0083 reversed ADR 0079 decision 7: the bend rule measures the
+    countersink too (it used to report 8.0, from the bore)."""
+
     bore = _bore("feat.bore", [10, 20, 1])
     sink = _sink("feat.sink", "feat.bore", [10, 20, 1.5])
     bend = {"id": "feat.bend", "kind": "bend", "line": [[20, 0], [20, 40]], "source_object": "obj.plate"}
     result = _check([bore, sink, bend], "hole_to_bend", 9.0)
 
     [violation] = result["violations"]
-    assert violation["observed"] == 8.0
-    assert "countersinks" not in violation
+    assert violation["observed"] == 6.0
+    assert violation["countersinks"] == [{"feature": "feat.bore", "countersink": "feat.sink", "diameter": 8.0}]
 
 
 # ---------------------------------------------------------------- kernel seam

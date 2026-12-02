@@ -326,7 +326,7 @@ def _countersinks(features: list[Any]) -> dict[str, dict[str, Any]]:
 def _at_surface(
     feature: dict[str, Any], countersinks: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The feature as ``hole_to_edge`` and ``min_web`` measure it (ADR 0079).
+    """The feature as the hole-position rules measure it (ADRs 0079, 0083).
 
     Returns ``(measured, note)``. For a ``cylindrical_hole`` with a countersink
     wider than its bore, ``measured`` is a copy whose ``diameter`` is the
@@ -589,7 +589,11 @@ def _rule_hole_to_bend(rule, features, index, check, countersinks):
 
     Operates on explicitly published ``bend`` features that carry a 2D ``line``
     (``[[x0, y0], [x1, y1]]``); the in-plane distance from the hole edge to that
-    line must clear the limit.
+    line must clear the limit. The hole ``center`` and the line are read in
+    one frame, the flat pattern on a sheet part; ``frame`` is not consulted.
+
+    ADR 0083: a countersunk hole's edge is its countersink's rim, as in
+    ``hole_to_edge`` and ``min_web``.
     """
 
     bends = [feature for feature in features if feature.get("kind") == "bend" and feature.get("line")]
@@ -599,22 +603,24 @@ def _rule_hole_to_bend(rule, features, index, check, countersinks):
         center = hole.get("center")
         if not center:
             continue
+        measured, note = _at_surface(hole, countersinks)
         for bend in bends:
             if hole.get("source_object") != bend.get("source_object"):
                 continue
             line = bend["line"]
-            distance = point_segment_distance(center, line[0], line[1]) - _half_extent(hole)
+            distance = point_segment_distance(center, line[0], line[1]) - _half_extent(measured)
             limit = _limit(rule, _resolve_thickness(check, _owning_object(index, hole)))
             if limit is None:
                 continue
             if distance < limit:
-                violations.append(_violation(rule["rule"], [hole["id"], bend["id"]], distance, limit))
+                violations.append(_violation(rule["rule"], [hole["id"], bend["id"]], distance, limit, [note]))
     return violations
 
 
 # Each rule is called as ``(rule entry, selected features, objects by label,
-# check, countersinks by bore id)`` and returns its violations. Only
-# ``hole_to_edge`` and ``min_web`` read the countersinks (ADR 0079).
+# check, countersinks by bore id)`` and returns its violations. The three
+# hole-position rules, ``hole_to_edge``, ``min_web`` (ADR 0079), and
+# ``hole_to_bend`` (ADR 0083), read the countersinks.
 RULES = {
     "min_hole_diameter": lambda rule, features, index, check, countersinks: _rule_min_size(
         rule, features, index, check, _HOLE, "diameter"
