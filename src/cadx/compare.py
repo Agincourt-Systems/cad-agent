@@ -73,12 +73,42 @@ def _vector_delta(left: Any, right: Any, name: str) -> list[float]:
     return [right_value - left_value for left_value, right_value in zip(left, right, strict=True)]
 
 
+def _non_finite(value: Any) -> bool:
+    """True for a NaN or infinite float (JSON ``NaN``, ``Infinity``, ``-Infinity``)."""
+
+    return isinstance(value, float) and not isfinite(value)
+
+
+def _strict_json(value: Any) -> Any:
+    """``value`` with every non-finite float replaced by its JSON spelling.
+
+    Python's ``json`` reads ``NaN`` and ``Infinity`` from a run's files but
+    they are not JSON, so a reported value spells them as the strings
+    ``"NaN"``, ``"Infinity"``, ``"-Infinity"`` and the report stays strict
+    JSON. Finite values are returned equal, so other output is unchanged.
+    """
+
+    if _non_finite(value):
+        return "NaN" if value != value else ("Infinity" if value > 0 else "-Infinity")
+    if isinstance(value, list):
+        return [_strict_json(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _strict_json(item) for key, item in value.items()}
+    return value
+
+
 def _same(left: Any, right: Any) -> bool:
-    """Structural equality with numbers compared within ``TOLERANCE``."""
+    """Structural equality with numbers compared within ``TOLERANCE``.
+
+    A NaN or infinite number is not a measurement, so it is never the same
+    as anything, itself included: a field holding one is always reported.
+    """
 
     # bool is an int subclass; a flag that became a number is a change.
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
+    if _non_finite(left) or _non_finite(right):
+        return False
     if isinstance(left, (int, float)) and isinstance(right, (int, float)):
         return isclose(left, right, rel_tol=TOLERANCE["relative"], abs_tol=TOLERANCE["absolute"])
     if isinstance(left, list) and isinstance(right, list):
@@ -105,8 +135,24 @@ def _metric(obj: dict[str, Any], name: str, side: str) -> Any:
     return (obj.get(section) or {}).get(key)
 
 
+def _require_scalar(value: Any, name: str) -> None:
+    """Raise ``ValueError`` naming ``name`` unless ``value`` is a finite number.
+
+    A delta of NaN or infinity means nothing and is not JSON; the vector
+    metrics are held to the same rule by ``require_vector3`` (ADR 0072).
+    """
+
+    if not _is_number(value) or _non_finite(value):
+        raise ValueError(f"{name} must be a finite number; got {value!r}")
+
+
 def _compare_object(left: dict[str, Any], right: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Return ``(deltas, changed)`` for one object present in both runs."""
+    """Return ``(deltas, changed)`` for one object present in both runs.
+
+    Raises ``ValueError`` naming the object, metric, and run when a metric
+    present on both sides is not three finite numbers (a vector) or one
+    finite number (a scalar).
+    """
 
     deltas: dict[str, Any] = {}
     one_sided: list[str] = []
@@ -121,6 +167,8 @@ def _compare_object(left: dict[str, Any], right: dict[str, Any]) -> tuple[dict[s
         if name in _VECTOR_METRICS:
             deltas[name] = _vector_delta(left_value, right_value, f"{left.get('id')} {name}")
         else:
+            _require_scalar(left_value, f"{left.get('id')} {name} (left run)")
+            _require_scalar(right_value, f"{right.get('id')} {name} (right run)")
             deltas[name] = right_value - left_value
         changed = changed or not _same(left_value, right_value)
     if one_sided:
@@ -160,10 +208,16 @@ def _numbers(value: Any) -> list[float] | None:
 
 
 def _tolerance_ratio(left: list[float], right: list[float]) -> float:
-    """Largest ``|a - b|`` over its ``math.isclose`` bound; at most 1 means equal."""
+    """Largest ``|a - b|`` over its ``math.isclose`` bound; at most 1 means equal.
+
+    A NaN or infinite component gives ``inf``: it agrees with nothing. (Left
+    to the arithmetic, ``max(0.0, nan)`` is 0, so a NaN agreed with anything.)
+    """
 
     worst = 0.0
     for a, b in zip(left, right, strict=True):
+        if _non_finite(a) or _non_finite(b):
+            return inf
         bound = max(TOLERANCE["relative"] * max(abs(a), abs(b)), TOLERANCE["absolute"])
         worst = max(worst, abs(a - b) / bound)
     return worst
@@ -210,7 +264,7 @@ def _changed_fields(old: dict[str, Any], new: dict[str, Any], detected_pair: boo
 
     skip = {"id"} if detected_pair else set()
     return {
-        key: {"left": old.get(key), "right": new.get(key)}
+        key: {"left": _strict_json(old.get(key)), "right": _strict_json(new.get(key))}
         for key in sorted((old.keys() | new.keys()) - skip)
         if key not in old or key not in new or not _same_fact(key, old[key], new[key], detected_pair)
     }
@@ -488,16 +542,47 @@ def _compare_features(left: dict[str, Any], right: dict[str, Any]) -> dict[str, 
 
 
 def _check_statuses(run_dir: Path) -> dict[str, Any] | None:
-    """Map check id to status from ``checks.json``, or ``None`` when absent."""
+    """Map check id to status from ``checks.json``, or ``None`` when absent.
+
+    ``checks`` is absent or a list. An entry that is not a record, or has no
+    ``id``, cannot be paired and is skipped (``cadx evaluate`` never writes
+    one). Ids are dict keys that are sorted together and become JSON object
+    keys, so an id that is not a string is an error; so is an id used twice,
+    because either status would hide the other. Raises ``ValueError`` naming
+    the file and the key, as ``_read_spatial`` does.
+    """
 
     path = run_dir / "checks.json"
     if not path.is_file():
         return None
-    return {
-        check["id"]: check.get("status")
-        for check in read_json(path).get("checks", [])
-        if isinstance(check, dict) and "id" in check
-    }
+    payload = read_json(path)
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path} is malformed: the top level is {_json_type(payload)}, not an object")
+    checks = payload.get("checks", [])
+    if not isinstance(checks, list):
+        raise ValueError(f'{path} is malformed: "checks" is {_json_type(checks)}, not a list')
+    statuses: dict[str, Any] = {}
+    first_index: dict[str, int] = {}
+    for index, check in enumerate(checks):
+        if not (isinstance(check, dict) and "id" in check):
+            continue
+        check_id = check["id"]
+        if not isinstance(check_id, str):
+            raise ValueError(f'{path} is malformed: "checks"[{index}] has an "id" that is not a string')
+        if check_id in first_index:
+            raise ValueError(
+                f'{path} is malformed: "checks"[{index}] repeats the id {check_id!r} '
+                f'of "checks"[{first_index[check_id]}]'
+            )
+        first_index[check_id] = index
+        statuses[check_id] = check.get("status")
+    return statuses
+
+
+def _same_status(left: Any, right: Any) -> bool:
+    """Exact equality, except that a NaN or infinite status is never the same."""
+
+    return not (_non_finite(left) or _non_finite(right)) and left == right
 
 
 def _compare_checks(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any] | None:
@@ -506,9 +591,9 @@ def _compare_checks(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any] |
         return None
     return {
         "changed": {
-            check_id: {"left": left[check_id], "right": right[check_id]}
+            check_id: {"left": _strict_json(left[check_id]), "right": _strict_json(right[check_id])}
             for check_id in sorted(left.keys() & right.keys())
-            if left[check_id] != right[check_id]
+            if not _same_status(left[check_id], right[check_id])
         },
         "added": sorted(right.keys() - left.keys()),
         "removed": sorted(left.keys() - right.keys()),
@@ -570,8 +655,12 @@ def compare_runs(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any]:
     (``identical``, the ``tolerance``, ``checks_compared``, and ``counts``).
 
     Raises ``ValueError`` naming the run directory when it has no
-    ``spatial.json``, or naming the object, metric, and run when a vector
-    metric present on both sides is not three finite numbers (ADR 0072).
+    ``spatial.json``; naming the object, metric, and run when a metric
+    present on both sides is not three finite numbers (a vector, ADR 0072)
+    or one finite number (a scalar); and naming the file and key when
+    ``spatial.json`` or ``checks.json`` is malformed. A NaN or infinite
+    value in a reported feature field or check status is spelled as a
+    string (``_strict_json``), so the result serialises as strict JSON.
     """
 
     left = _read_spatial(left_run_dir)
