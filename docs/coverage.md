@@ -161,6 +161,47 @@ CLI is the agent-facing interface. Those tests exercise:
 - Kernel marking (ADR 0068, `tests/test_kernel_block.py`): an inner pytest
   session proves that `--block-kernel` fails an unmarked kernel test, skips a
   marked module, and blocks subprocesses that replace `PYTHONPATH`.
+- Requirements file contract (ADR 0069,
+  `tests/test_requirements_file_contract.py`,
+  `tests/test_loop_requirements_preflight.py`): a missing, empty, check-free,
+  unparsable, or non-mapping file, an unknown top-level key, and a unit other
+  than `mm` are named errors for `evaluate`, `sweep`, and `loop`; nothing is
+  written and the loop creates no run directory.
+- Deep parametric overlay (ADR 0070, `tests/test_parametric_deep_overlay.py`):
+  mappings merge to any depth; scalars, lists, `null`, and type changes
+  replace; `base_params` is never mutated across sets.
+- Null spatial lists (`tests/test_spatial_list_errors.py`): every check that
+  reads `objects` or `features` names `spatial.json` when the list is null.
+- Compare pairing (ADR 0071, `tests/test_compare_feature_pairing.py`):
+  renumbered detected features pair by geometry, moved or resized ones fall
+  back to their id, authored ids pair by id; the mixed case that can still
+  mispair is pinned as it behaves.
+- Vector validation (ADR 0072, `tests/test_vector_validation.py`): each
+  boundary (alignment, compare, DFM web, placement, mates, synthetic bbox,
+  `obj.<label>.center`) rejects a short, boolean, non-numeric, or non-finite
+  vector by field name and keeps valid results unchanged.
+- Conical features (ADR 0073, `tests/test_conical_feature_detection.py`,
+  `tests/test_conical_feature_merge.py`): countersinks at 82 and 90 degrees,
+  a chamfered boss, a full cone, tilted placements, `countersink_of`, the
+  merge into a publication, and unchanged ids on parts without cones.
+- Render outputs (`tests/test_render_stale_outputs.py`,
+  `tests/test_render_small_canvas.py`): a view that produces nothing removes
+  its earlier SVG; a canvas under 96 px is drawn unmirrored; a canvas without
+  pixels raises.
+- Run and loop inputs (ADR 0074, `tests/test_missing_design_file.py`,
+  `tests/test_loop_input_failure.py`): a missing design is a named error with
+  no run directory; a params, design, or requirements file broken in
+  mid-loop is a failed iteration that an agent command repairs.
+- True inside radius (ADR 0075,
+  `tests/test_sheet_metal_true_inside_radius.py`,
+  `tests/test_sheet_metal_bend_validity.py`,
+  `tests/test_zero_radius_bend_detection.py`): the folded inside surface
+  measures `inside_radius`; the flat pattern equals values captured before
+  the change; holes land at their leg distance; a 226-case grid asserts
+  `is_valid` or a `ValueError`; zero-radius bends are not detected as slots.
+- Evaluator layout (ADR 0076, `tests/test_module_layout.py`): each evaluator
+  module imports alone in a fresh interpreter, and the public names of
+  `cadx.evaluate` evaluate a run.
 
 Known gaps:
 
@@ -169,18 +210,18 @@ Known gaps:
 - The worker is process isolation, not a hardened OS sandbox.
 - Default clearance checks use AABB distance; exact BREP clearance requires
   `method: exact` and per-object STEP exports.
-- Automatic feature detection covers planar datums, cylindrical holes and
-  bosses, and simple obround slots; other feature kinds still require explicit
-  publication.
+- Automatic feature detection covers planar datums, cylindrical and conical
+  holes and bosses (full revolutions only), and simple obround slots; other
+  feature kinds still require explicit publication.
 - `cadx loop` tests use a local fixer command, not a real coding-agent
   invocation.
 - Slot detection is limited to paired partial cylindrical end faces.
 - Shaded raster rendering is a simple software renderer, not photorealistic.
-- The sheet-metal folded solid (ADR 0034) is a constant-thickness ribbon about
-  the neutral fibre, so its modelled inside radius is
-  `inside_radius + (k_factor - 0.5) * thickness`, not `inside_radius`. When
-  that value is negative the solid is self-intersecting and nothing rejects it
-  (LOG.md, 2026-11-24). The developed flat length is unaffected.
+- The sheet-metal folded solid (ADR 0075) is drawn at the stated inside
+  radius with the straight legs at their stated lengths, so its volume
+  exceeds the blank's by `(0.5 - k_factor) * thickness` per radian of bend
+  per unit of `thickness * width` (0.39 % on a 40 x 25 mm L at k 0.44). Mass
+  is computed from the folded solid.
 - The contact sheet (ADR 0019) embeds the real shaded raster in the ISO panel
   only; the orthographic/section panels stay placeholders because no SVG
   rasterizer is available headless (the real SVG projections exist as standalone

@@ -101,3 +101,17 @@
   and skipped when the point is outside the solid's bounding box, takes
   0.05 s.
 
+
+- 2026-12-01: A new matching rule fixed the reported case and broke the
+  common one. Pairing detected features by geometry stopped renumbered
+  features from showing as removed plus added, and made every feature of a
+  moved part show that way instead. Before replacing a matching rule, run the
+  new rule on the most frequent use of the command, and keep the old rule as
+  a second pass for what the new one leaves unmatched.
+
+- 2026-12-01: Widening what a producer accepts needs a test of its consumers
+  on the newly accepted inputs. Drawing bends at the true inside radius made
+  `inside_radius: 0` buildable; feature detection recognised a bend by its
+  inside and outside arc pair, found only the outside arc, and reported two
+  sharp bends as a slot. The sheet-metal tests all passed; the defect was in
+  the inspector.

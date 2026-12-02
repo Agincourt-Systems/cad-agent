@@ -957,3 +957,121 @@ Proposals (not implemented):
    although 40 of the 148 cases are kernel-free.
 7. `docs/specs/*.md` cite `runner.py` line locations that ADR 0067 moved.
 
+
+## 2026-12-01 — The 16 follow-up proposals implemented (ADRs 0069–0077)
+
+The user asked for the 16 proposals left by the two entries above: nine
+under "Found by the agents" (called A1 to A9 here) and seven under
+"Proposals (not implemented)" (B1 to B7). Wave one ran five Opus 5.5
+sub-agents in separate worktrees, grouped by module. Wave two ran two more
+after wave one merged, because splitting `evaluate.py` and changing the run
+path touch files every other change touches. The coordinator (Claude) read
+every source diff, merged, and did the two documentation items itself.
+
+| Proposal | ADR / branch | Result |
+|---|---|---|
+| A1 | 0069 `opus/adr-0069-requirements-file-contract` | `files.load_requirements` and `evaluate.load_checks`: a requirements file that is missing, unparsable, empty, not a mapping, defines no checks, has an unknown top-level key, or states a unit other than `mm` is a named error (exit 1, no traceback, nothing written). `cadx sweep` on a file with no `parametric` check is an error too; it used to pass. |
+| A2, B7 | `claude/fix-spec-doc-references` | The harness spec's example checks pass the ADR 0060 validation; the deficiency specs name symbols by their current module. |
+| A3 | 0071 `opus/adr-0071-compare-feature-pairing`, `opus/adr-0071-id-fallback` | `cadx compare` pairs detection-numbered features by geometry first, then by id. `changes.features.renumbered` maps left ids to right ids. |
+| A4, A5 | `opus/fix-render-stale-svg-and-small-canvas` | A view or section that produces nothing removes its earlier SVG. The fit margin is `min(48, min(size) // 4)`, so a canvas under 96 px is no longer mirrored; output is byte-identical from 192 px up. |
+| A6 | 0073 `opus/adr-0073-conical-feature-detection` | Full conical faces are detected as `conical_hole` or `conical_boss` with `diameter_major`, `diameter_minor`, `included_angle_deg`, and `depth` or `height`. A countersink records its bore in `countersink_of`. Existing ids do not renumber. |
+| A7 | 0070 `opus/adr-0070-parametric-deep-overlay` | A sweep set merges into mapping-valued run parameters key by key, to any depth. A set cannot remove a key. |
+| A8 | 0074 `opus/adr-0074-loop-params-failure` | From iteration 2 on, a params, design, or requirements file that breaks is a failed iteration handed to the agent, with the message in a diagnostics-shaped file beside `loop.json`. |
+| A9 | 0075 `opus/adr-0075-sheet-metal-true-inside-radius` | The folded solid has the stated inside radius. The flat pattern, developed length, and `bends.json` are bit-for-bit unchanged. The ADR 0064 k-factor limit is gone; all 40 cases it rejected now build. |
+| B1 | 0077 `opus/adr-0077-lazy-kernel-import` | A run that publishes only plain dict geometry no longer imports build123d: 2.5 s to 0.23 s per run, and the unblocked fast suite from 8 min 24 s to 66 s. |
+| B2 | 0072 `opus/adr-0072-vector-length-validation`, `claude/adr-0072-remaining-zip-sites` | `shared.require_vector3` rejects a vector that is not three finite numbers, by field name, at every input boundary. One truncating `zip` remains (`inspector._with_bbox_size`, which reads a `diagnostics.json` of any age). |
+| B3 | `opus/fix-interference-null-objects` | `"objects": null` or `"features": null` in `spatial.json` is a named check error at all 15 sites in the evaluator. |
+| B4 | `opus/fix-run-missing-design` | `cadx run missing.py` and `cadx loop missing.py` give `design file not found: PATH`, exit 1, no traceback, no run directory. |
+| B5 | 0076 `opus/adr-0076-evaluate-module-layout` | `evaluate.py` went from 1,972 to 345 lines; the checks are in `requirements.py`, `check_refs.py`, `object_checks.py`, `feature_checks.py`, `mass_checks.py`, `view_cone.py`, and `parametric.py`, each under 500 lines. |
+| B6 | `opus/fix-bend-validity-kernel-marks` | The bend-validity grid marks `kernel` per case: 42 cases run in the fast suite. |
+
+Coordinator changes after review, each red-green on its own branch:
+
+- `opus/adr-0071-id-fallback` (sent back to the agent): the brief said a
+  feature that moved beyond the pairing tolerance is removed plus added. That
+  made every detected feature of a moved or resized part show as removed plus
+  added, where id pairing had shown one `changed` record. Features that
+  geometry does not pair now fall back to their id.
+- `claude/adr-0069-loop-requirements-preflight`: ADRs 0069 and 0074 met at
+  `cadx loop`. A bad requirements file was found only after run `0001` and its
+  render, and came out as a traceback. The loop now checks the design and the
+  requirements file before the first run, and `cli.main` reports
+  `RequirementsFileError` as JSON. Two ADR 0074 test assertions follow the
+  named error class.
+- `claude/fix-zero-radius-bend-phantom-slot`: ADR 0075 made
+  `inside_radius: 0` buildable. Such a bend has an outside arc and no inside
+  arc, so the bend-arc suppression (D-023), which looks for the concentric
+  pair, missed it: a U channel with sharp bends reported one phantom slot, a
+  hat channel two. On a part that publishes a zero-radius bend, a convex
+  partial cylinder is now a bend arc.
+- `claude/adr-0072-remaining-zip-sites`: applied the ADR 0072 classification
+  of the 14 truncating zips outside the agent's files.
+
+The "pure move" claim of ADR 0076 was checked independently, as for ADR 0067:
+the syntax tree of all 75 top-level definitions of `evaluate.py` before the
+split was compared with the trees after it, with leading underscores and
+docstrings stripped. All 75 are identical; the only new definition is
+`evaluate.__all__`.
+
+Behavior changes a user of earlier versions will notice:
+
+- The folded dimensions of every bent sheet-metal part change. At each bend
+  of angle θ the following legs move by `(0.5 - k)·t·(sin θ, 1 - cos θ)`. A
+  40 x 25 mm L in 3 mm sheet at k 0.44 goes from 45.82 x 30 x 30.82 mm to
+  46 x 30 x 31 mm. Folded volume, and so mass, rises by 0.39 % on that part.
+  A zero-length leg and an inside radius of 0 now build.
+- A requirements file with no checks, an unknown top-level key, or
+  `units` other than `mm` is an error for `evaluate`, `sweep`, and `loop`.
+  `cadx sweep` without a `parametric` check is an error.
+- `spatial.json` gains `conical_hole` and `conical_boss` features on parts
+  with countersinks, chamfered bores, or chamfered round bosses.
+- `cadx compare` output gains `changes.features.renumbered`, and `changed` is
+  keyed by the left run's id.
+- A placement, mate frame, feature center, or axis that is not three finite
+  numbers fails the run or the check. A string coordinate such as `"1.5"` is
+  rejected.
+- A sweep set that names part of a mapping-valued parameter keeps the rest of
+  the mapping.
+
+Gate on the final merge: `1177 passed in 439.39s`; fast suite
+`719 passed, 22 skipped, 346 deselected in 51.88s` blocked and
+`719 passed, 458 deselected in 55.89s` unblocked; `ruff check src tests` and
+`python3 -m mypy` (29 source files) clean. The wave-one merge alone was
+`1163 passed in 929.52s`.
+
+Found during this work, out of scope, not fixed (proposals):
+
+1. `cadx shots <missing directory>` exits 0 with `status: ok` and no shots.
+   `inspect`, `render`, `bom`, and `evaluate` on a missing run directory print
+   a traceback before their JSON error.
+2. A `stability` check with `support: []` writes `"margin": -Infinity` to
+   `checks.json`, which strict JSON parsers reject.
+3. A `parametric` check with no sub-checks passes every set whose run
+   succeeds.
+4. An unknown check `type` raises `UnsupportedCheckType` out of
+   `evaluate_run`, so the CLI prints a traceback.
+5. A requirements-file error leaves an earlier `checks.json` in the run
+   directory, which a reader can take as current.
+6. The null-list pattern of B3 remains outside the evaluator:
+   `dfm.evaluate_manufacturability`, `bom.py`, `compare.py`, `renderer.py`,
+   and `shared.object_index`.
+7. `placement_position` returns `None` for a placement it does not recognise
+   (an int, a mapping without `position`), so the part is silently unplaced.
+   `placed_object` swallows a failed `located()` the same way while the
+   placement record still shows the position.
+8. `mass_checks` does not validate the length of an assembly
+   `center_of_mass` or of a `region` min/max; `evaluate`'s `_vector3` helper
+   accepts booleans and strings.
+9. `object_checks.check_bend` reads a missing bend `angle` as 0, so
+   `angle: 0` matches bend rows that have no angle.
+10. The DFM rules `hole_to_edge` and `min_web` measure a countersunk hole by
+    its bore diameter, not the countersink's larger surface diameter.
+11. The sheet-metal k-factor has no upper bound; `k > 1` is accepted.
+12. A cylindrical face for which build123d returns no `radius` or
+    `axis_of_rotation` (seen on a slot cut with a box-plus-cylinders cutter)
+    raises `AttributeError` in `inspector._detected_topology_features`.
+13. Detection of a plate with 100 countersunk or counterbored holes takes
+    0.4 s against 0.045 s for plain holes, because the bore end probes reach
+    the solid classifier (present before ADR 0073).
+14. `cadx compare` can still mispair detected features when one edit both
+    renumbers and moves them (pinned as it behaves in ADR 0071).

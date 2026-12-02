@@ -18,7 +18,7 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0068 are implemented and
+  requirement check types listed below. ADRs 0001–0077 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: the `symmetry` and `visual` check types raise
@@ -37,17 +37,17 @@ stable.
   test `@pytest.mark.kernel` (or the file with `pytestmark`) when it does.
 - Each logical unit of work is gated by three checks, all of which must
   pass: the fast suite, `ruff check src tests`, and `python3 -m mypy`.
-- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 512 tests,
-  38 s on fjord.
+- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 719 tests,
+  52 s on fjord.
   `--block-kernel` makes build123d and OCP unimportable in the test process
   and every subprocess it spawns, so an unmarked kernel test fails instead of
   passing or skipping. Kernel-marked files that cannot import show as skips.
-  Without the flag the same tests take about as long (66 s against 60 s on
+  Without the flag the same tests take about as long (56 s against 52 s on
   fjord), because a run of plain dict geometry does not import build123d
   (ADR 0077); keep the flag in the gate because it proves the marking.
 - Extended suite (gate before merge, and before a commit that changes kernel
-  behavior): `python3 -m pytest`. 858 tests (512 fast + 346 `kernel`),
-  11.5 minutes on an otherwise idle fjord.
+  behavior): `python3 -m pytest`. 1,177 tests (719 fast + 458 `kernel`),
+  7.5 minutes on an otherwise idle fjord.
 - Lint: `ruff check src tests` (clean). Defect rules only (pyflakes, bugbear,
   and the pycodestyle import/statement/syntax/escape classes); no formatter
   and no import sorting.

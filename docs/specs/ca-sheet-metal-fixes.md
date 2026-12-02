@@ -127,7 +127,7 @@ unfolder):
 ## D3 — No assembly/joint model or cross-part hole-alignment check *(High)*
 
 **Evidence.** `registry.publish()` stores independent objects with no transform/parent;
-`evaluate.py` clearance is pairwise **AABB** (`_aabb_clearance`) or **exact BREP**
+the evaluator's clearance (`object_checks.py` since ADR 0076) is pairwise **AABB** (`_aabb_clearance`) or **exact BREP**
 (`_check_exact_clearance` via `Shape.distance`). There is no mate/joint and no check
 that a hole in part A is **coaxial** with a hole in part B.
 
