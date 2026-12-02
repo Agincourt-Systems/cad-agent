@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cadx.evaluate import _overlay_params, evaluate_run, sweep_run
+from cadx.evaluate import evaluate_run, sweep_run
+from cadx.parametric import overlay_params as _overlay_params
 from cadx.runner import run_design
 
 

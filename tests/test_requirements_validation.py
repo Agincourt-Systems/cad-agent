@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cadx.evaluate import _validate_check, evaluate_run
+from cadx.evaluate import evaluate_run
+from cadx.requirements import validate_check as _validate_check
 from cadx.files import STARTER_REQUIREMENTS
 
 

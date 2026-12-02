@@ -1,0 +1,324 @@
+"""Requirements-file loading and per-check key validation (ADRs 0060, 0069).
+
+:func:`load_checks` judges a file's top level; :func:`validate_check` judges
+one check entry against its key table before the evaluator dispatches it.
+"""
+
+from __future__ import annotations
+
+import difflib
+from pathlib import Path
+from typing import Any, cast
+
+from cadx.dfm import RULES
+from cadx.files import RequirementsFileError, load_requirements
+
+
+class UnsupportedCheckType(ValueError):
+    """A requirement names a ``type`` the evaluator does not implement.
+
+    Kept distinct from the per-check guard in
+    :func:`cadx.evaluate._evaluate_check`: an unknown type aborts the
+    evaluation with a ``ValueError`` naming it, which is the documented
+    contract (README, ADR 0020).
+    """
+
+
+# --- Requirement validation (ADR 0060) ---------------------------------------
+#
+# A value kind is one of the strings in ``_KIND_NAMES`` or ``"any"``, a tuple
+# of allowed literal values (an enumeration), or a nested ``_Schema`` for a
+# mapping. A trailing ``?`` also accepts ``null``; it is used only where the
+# evaluator already reads ``null`` as "absent".
+
+_KIND_NAMES = {
+    "number": "a number",
+    "string": "a string",
+    "bool": "true or false",
+    "list": "a list",
+    "pair": "a list of two items",
+    "mapping": "a mapping",
+}
+
+
+class _Schema:
+    """Key table for one check type or one nested mapping (ADR 0060).
+
+    ``required`` and ``optional`` map each key to its value kind. ``one_of``
+    names keys of which at least one must be present. ``items`` maps a
+    list-valued key to the kind of each of its entries. ``nonempty`` names
+    list-valued keys whose empty list would leave the check asserting nothing.
+    """
+
+    def __init__(
+        self,
+        required: dict[str, Any] | None = None,
+        optional: dict[str, Any] | None = None,
+        one_of: tuple[str, ...] = (),
+        items: dict[str, Any] | None = None,
+        nonempty: tuple[str, ...] = (),
+    ) -> None:
+        self.required = required or {}
+        # Free-text annotations are accepted everywhere (ADR 0060 decision 6).
+        self.optional = {**(optional or {}), "description": "any", "note": "any"}
+        self.one_of = one_of
+        self.items = items or {}
+        self.nonempty = nonempty
+
+    @property
+    def allowed(self) -> list[str]:
+        return sorted({*self.required, *self.optional})
+
+
+_NUMERIC_CLAUSES = {"equals": "number", "min": "number", "max": "number", "tolerance": "number"}
+_EXPECTATION = ("equals", "min", "max")
+_SELECTOR = _Schema(optional={"id": "string", "kind": "string", "source_object": "string"})
+_RULE_BASE = {"min": "number?", "factor": "number", "severity": ("fail", "warn")}
+# Rule-specific keys: dfm reads ``rule["blank_length"]`` only in min_flange.
+_RULE_EXTRA = {"min_flange": {"blank_length": "number?"}}
+# Item kinds with their own validators in ``_item_problems``.
+_SUB_CHECK = "sub-check"
+_DFM_RULE = "dfm-rule"
+
+_CHECK_SCHEMAS: dict[str, _Schema] = {
+    "dimension": _Schema(
+        required={"target": "string"},
+        optional={**_NUMERIC_CLAUSES, "frame": ("world", "part")},
+        one_of=_EXPECTATION,
+    ),
+    "topology": _Schema(
+        required={"target": "string"},
+        optional={**_NUMERIC_CLAUSES, "frame": ("world", "part")},
+        one_of=_EXPECTATION,
+    ),
+    "clearance": _Schema(
+        required={"between": "pair"},
+        optional={**_NUMERIC_CLAUSES, "method": ("aabb", "exact")},
+        one_of=_EXPECTATION,
+    ),
+    "feature_count": _Schema(
+        optional={**_NUMERIC_CLAUSES, "kind": "string", "selector": _SELECTOR},
+        one_of=_EXPECTATION,
+    ),
+    "feature_dimension": _Schema(
+        required={"property": "string"},
+        optional={**_NUMERIC_CLAUSES, "kind": "string", "selector": _SELECTOR},
+        one_of=_EXPECTATION,
+    ),
+    "feature_alignment": _Schema(
+        required={"features": "pair"},
+        optional={"tolerance": "number", "diameter_tolerance": "number"},
+        items={"features": _SELECTOR},
+    ),
+    "interference": _Schema(optional={"between": "list", "tolerance": "number"}),
+    "center_of_mass": _Schema(
+        optional={
+            "target": "string",
+            "expected": "list",
+            "region": _Schema(required={"min": "list", "max": "list"}),
+            "tolerance": "number",
+        },
+        one_of=("expected", "region"),
+    ),
+    "stability": _Schema(
+        required={"support": "list"},
+        optional={
+            "target": "string",
+            "min_margin": "number",
+            "com_height": "number?",
+            "min_tip_angle_deg": "number",
+        },
+    ),
+    "view_cone": _Schema(
+        required={"apex": "any", "axis": "list", "half_angle_deg": "number", "targets": "list"},
+        optional={"occluders": "list?"},
+        nonempty=("targets",),
+    ),
+    "bend": _Schema(
+        optional={
+            "count": "number",
+            "angle": "number",
+            "inside_radius": "number",
+            "direction": ("up", "down"),
+            "tolerance": "number",
+            "object": "string",
+        },
+        # Without a clause the check compares nothing and would pass.
+        one_of=("count", "angle", "inside_radius", "direction"),
+    ),
+    "manufacturability": _Schema(
+        required={"rules": "list"},
+        optional={
+            "thickness": "number?",
+            "material": "any",
+            "object": "string",
+            "kind": "string",
+            "exclude_detected": "bool",
+            # dfm treats any value but "flat" as the folded (bbox) frame;
+            # "folded" names that default so it can be written explicitly.
+            "frame": ("flat", "folded"),
+            "blank_length": "number?",
+            "blank_width": "number?",
+        },
+        items={"rules": _DFM_RULE},
+        nonempty=("rules",),
+    ),
+    "parametric": _Schema(
+        required={"params": "list"},
+        optional={"checks": "list", "fail_on_range_violation": "bool"},
+        items={"params": "mapping", "checks": _SUB_CHECK},
+        nonempty=("params",),
+    ),
+}
+
+# Top-level keys of a requirements file (ADR 0069). Only ``checks`` is read;
+# ``intent`` and ``assumptions`` are documented in the design spec and are not
+# interpreted. Every comparison is in millimeters with no conversion, so a file
+# that states another unit would be judged in the wrong one.
+_REQUIREMENTS_SCHEMA = _Schema(
+    optional={"checks": "list?", "units": ("mm",), "intent": "any", "assumptions": "any"},
+)
+
+
+def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
+    """Return why ``value`` does not match ``kind``, or ``None`` if it does."""
+
+    if isinstance(kind, str) and kind.endswith("?"):
+        if value is None:
+            return None
+        kind = kind[:-1]
+    if kind == "any":
+        return None
+    if isinstance(kind, tuple):
+        if value in kind:
+            return None
+        return f"{name} must be one of {', '.join(repr(option) for option in kind)}; got {value!r}"
+    if isinstance(kind, _Schema):
+        kind = "mapping"
+    ok = {
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "string": isinstance(value, str),
+        "bool": isinstance(value, bool),
+        "list": isinstance(value, list),
+        "pair": isinstance(value, list) and len(value) == 2,
+        "mapping": isinstance(value, dict),
+    }[kind]
+    return None if ok else f"{name} must be {_KIND_NAMES[kind]}; got {value!r}"
+
+
+def _schema_problems(entry: dict[str, Any], schema: _Schema, label: str) -> list[str]:
+    """Validate one mapping against ``schema``; return every problem found.
+
+    ``label`` names the mapping in the allowed-keys message (``"dimension"``,
+    ``"selector"``). Raises :class:`UnsupportedCheckType` only for a parametric
+    sub-check of an unknown type.
+    """
+
+    problems: list[str] = []
+    allowed = schema.allowed
+    key_problem = False
+    for key in entry:
+        if key not in schema.required and key not in schema.optional:
+            key_problem = True
+            close = difflib.get_close_matches(str(key), allowed, n=1, cutoff=0.6)
+            hint = f" (did you mean {close[0]!r}?)" if close else ""
+            problems.append(f"unknown key {key!r}{hint}")
+    for key in schema.required:
+        if key not in entry:
+            key_problem = True
+            problems.append(f"missing required key {key!r}")
+    if schema.one_of and not any(key in entry for key in schema.one_of):
+        problems.append(
+            f"check declares none of {', '.join(repr(key) for key in schema.one_of)}; there is nothing to compare"
+        )
+    for key, kind in {**schema.required, **schema.optional}.items():
+        if key not in entry:
+            continue
+        problem = _kind_problem(f"key {key!r}", entry[key], kind)
+        if problem is not None:
+            problems.append(problem)
+            continue
+        if isinstance(kind, _Schema):
+            problems.extend(f"{key}: {nested}" for nested in _schema_problems(entry[key], kind, key))
+        if key in schema.nonempty and not entry[key]:
+            problems.append(f"key {key!r} is an empty list; there is nothing to check")
+        if key in schema.items:
+            for index, item in enumerate(entry[key]):
+                problems.extend(_item_problems(item, schema.items[key], f"{key}[{index}]"))
+    if key_problem:
+        problems.append(f"allowed keys for {label}: {', '.join(allowed)}")
+    return problems
+
+
+def _item_problems(item: Any, kind: Any, label: str) -> list[str]:
+    """Validate one entry of a list-valued key; ``label`` is e.g. ``rules[0]``."""
+
+    if kind == _SUB_CHECK:
+        error = validate_check(item, nested=True)
+        if error is None:
+            return []
+        name = item.get("id") if isinstance(item, dict) else None
+        return [f"{label} ({name!r}): {error}" if name is not None else f"{label}: {error}"]
+    if kind == _DFM_RULE:
+        if not isinstance(item, dict):
+            return [f"{label} must be a mapping; got {item!r}"]
+        name = item.get("rule")
+        if not isinstance(name, str) or name not in RULES:
+            # dfm reports a missing or unknown rule name while the known rules
+            # in the same check still run; the keys of such an entry cannot be
+            # judged without knowing the rule.
+            return []
+        rule_schema = _Schema(required={"rule": "string"}, optional={**_RULE_BASE, **_RULE_EXTRA.get(name, {})})
+        return [f"{label}: {problem}" for problem in _schema_problems(item, rule_schema, f"rule {name!r}")]
+    if isinstance(kind, _Schema):
+        if not isinstance(item, dict):
+            return [f"{label} must be a mapping; got {item!r}"]
+        return [f"{label}: {problem}" for problem in _schema_problems(item, kind, "a feature selector")]
+    problem = _kind_problem(label, item, kind)
+    return [problem] if problem else []
+
+
+def validate_check(check: Any, nested: bool = False) -> str | None:
+    """Validate one requirement entry against ``_CHECK_SCHEMAS`` (ADR 0060).
+
+    Returns ``None`` when the entry is valid, or one error string naming every
+    problem. A ``type`` missing from the table returns ``None`` so dispatch
+    raises :class:`UnsupportedCheckType` as before; inside a parametric check
+    (``nested``) such a sub-check raises here, before any set runs.
+    """
+
+    if not isinstance(check, dict):
+        return f"check must be a mapping, got {type(check).__name__}: {check!r}"
+    missing = [key for key in ("id", "type") if key not in check]
+    if missing:
+        return f"check is missing required key(s) {missing}"
+    schema = _CHECK_SCHEMAS.get(check["type"])
+    if schema is None:
+        if nested:
+            raise UnsupportedCheckType(f"unsupported check type {check['type']!r}")
+        return None
+    body = {key: value for key, value in check.items() if key not in ("id", "type")}
+    problems = _schema_problems(body, schema, str(check["type"]))
+    return "; ".join(problems) if problems else None
+
+
+def load_checks(requirements_path: Path) -> list[Any]:
+    """Load a requirements file and return its checks (ADR 0069).
+
+    Raises :class:`RequirementsFileError` naming the path and every problem
+    when the file cannot be loaded, has a top-level key outside
+    ``_REQUIREMENTS_SCHEMA``, or defines no checks. The entries themselves
+    are not judged here; each is validated in
+    :func:`cadx.evaluate._evaluate_check`.
+    """
+
+    requirements = load_requirements(requirements_path)
+    problems = _schema_problems(requirements, _REQUIREMENTS_SCHEMA, "a requirements file")
+    checks = requirements.get("checks")
+    if checks is None or checks == []:
+        # A gate that checks nothing must never report a pass. Any other
+        # non-list value is already reported as "must be a list".
+        problems.append("it defines no checks")
+    if problems:
+        raise RequirementsFileError(f"requirements file {requirements_path}: {'; '.join(problems)}")
+    return cast(list[Any], checks)

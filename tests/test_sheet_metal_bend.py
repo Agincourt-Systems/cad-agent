@@ -279,7 +279,7 @@ def test_bend_check_missing_table_fails(tmp_path):
     """A bend check on a run with no bends.json fails with an error, not a crash."""
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from cadx.evaluate import _check_bend
+    from cadx.object_checks import check_bend as _check_bend
 
     result = _check_bend(tmp_path, {"id": "b", "type": "bend", "count": 1})
     assert result["status"] == "fail"
