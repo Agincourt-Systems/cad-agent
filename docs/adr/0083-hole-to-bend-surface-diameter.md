@@ -92,3 +92,42 @@ its fastener head, so the check passes a defect it exists to catch.
 
 - Any change to a violation record of a part without countersinks.
 - A countersunk hole reported twice for one bend.
+
+## After Action Report
+
+Red: 10 new tests in `tests/test_dfm_hole_to_bend_countersink.py` (9
+kernel-free, 1 kernel) plus the reversed ADR 0079 test. Against `dfm.py`
+before the change, 7 failed: the rim-inside case, the `exclude_detected`
+scope, the folded-frame cone centre, `frame: flat`, the one-per-bend case,
+the kernel run (it reported 4.26 mm from the bore and passed), and the
+reversed test (8.0 where 6.0 is now expected). The 4 that passed pin
+behavior that must not change: the plain-hole record, the two cones that do
+not widen the bore, and the counterbore.
+
+Against the success criteria:
+
+- Rim inside, bore outside: met. A 4 mm bore countersunk to 8 mm, 7 mm from
+  the bend line, reports `observed` 3.0 (was 5.0) with
+  `countersinks: [{"feature": "feat.bore", "countersink": "feat.sink", "diameter": 8.0}]`.
+- Scope and frame: met for `exclude_detected: true` and for a cone whose
+  centre is far off (never read). A `kind: cylindrical_hole` filter drops
+  the bend features themselves, so `hole_to_bend` has nothing to measure
+  under it; that case is not testable for this rule.
+- Plain hole: met. Its whole violation record is compared and unchanged.
+- Counterbore: met. The wide bore alone violates (3.0 mm), and in the same
+  check `min_web` reports nothing for the two steps.
+- Kernel seam: met. The sheet-metal API has no countersink, so the test
+  bends a bracket with an authored 4 mm hole and cuts a 6 mm countersink on
+  the folded solid with build123d. Detection's cone names the authored hole
+  (`feat.bracket_hole_0`, through the ADR 0073 redirect), and `cadx
+  evaluate` fails `hole_to_bend` with 3.26 mm against the 4 mm default limit
+  (2 x 2 mm sheet), naming the cone.
+- Existing tests: one assertion changed,
+  `tests/test_dfm_countersink.py::test_hole_to_bend_still_uses_the_bore_radius`,
+  renamed `test_hole_to_bend_uses_the_surface_radius`. The DFM,
+  manufacturability, sheet-DFM-frame, sheet-blank, conical-feature,
+  detected-dedup, and vector-validation files pass (kernel tests included),
+  as do the fast suite, ruff, and mypy.
+
+Failure criteria: none triggered. A countersunk hole near two bends gives
+one violation per bend.
