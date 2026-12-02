@@ -101,31 +101,23 @@ def test_an_object_needs_only_a_string_label():
     assert object_index({"objects": objects}) == {"bare": objects[0]}
 
 
-def test_an_entry_appended_after_validation_is_still_checked():
-    """``spatial_list`` remembers a validated list; growing it revalidates."""
+def test_a_list_changed_after_a_first_read_is_checked_again():
+    """Every call validates: ``spatial_list`` keeps no memory of earlier lists."""
 
-    features = [HOLE]
+    features = [dict(HOLE), dict(HOLE)]
     spatial = {"features": features}
     assert spatial_list(spatial, "features") is features
-    assert spatial_list(spatial, "features") is features
-    features.append(None)
+    features[1] = None  # replaced in place: same list, same length
 
     with pytest.raises(SpatialFactsError) as raised:
         spatial_list(spatial, "features")
     assert str(raised.value) == "spatial.json features[1] is null, not an object"
 
-
-def test_many_validated_lists_are_each_still_checked():
-    """Past the remembered-list limit, older lists are forgotten and revalidated."""
-
-    lists = [[dict(HOLE)] for _ in range(40)]
-    for features in lists:
-        assert spatial_list({"features": features}, "features") is features
-    lists[0][0] = None  # an in-place replacement, visible once the list is forgotten
-
-    with pytest.raises(SpatialFactsError):
-        spatial_list({"features": lists[0]}, "features")
-    assert spatial_list({"features": lists[-1]}, "features") is lists[-1]
+    features[1] = dict(HOLE)
+    features.append("hole")
+    with pytest.raises(SpatialFactsError) as raised:
+        spatial_list(spatial, "features")
+    assert str(raised.value) == "spatial.json features[2] is str, not an object"
 
 
 # ---------------------------------------------------------------- requirement checks

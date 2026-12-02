@@ -128,24 +128,11 @@ def spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
     value = spatial.get(key, [])
     if not isinstance(value, list):
         raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {_json_type(value)}")
-    seen = _VALIDATED.get(id(value))
-    if seen is not None and seen[0] is value and seen[1] == len(value):
-        return value
+    # Validated on every call. A cache keyed by list identity saved about
+    # 4 ms of a 45 ms evaluation (2,000 features, 50 checks) and missed an
+    # entry replaced in place, so there is none.
     _validate_entries(value, key)
-    if len(_VALIDATED) >= _VALIDATED_LIMIT:
-        del _VALIDATED[next(iter(_VALIDATED))]
-    _VALIDATED[id(value)] = (value, len(value))
     return value
-
-
-# Lists that passed _validate_entries, by id, with their length then. One
-# evaluation calls spatial_list several times per check on the same loaded
-# list; revalidating 8,000 features each time added about 10 % to
-# `cadx evaluate`. Holding the list keeps its id from being reused while it
-# is cached; the length check catches an append. Readers never replace an
-# entry in place, which is the one change this cache would miss.
-_VALIDATED: dict[int, tuple[list[Any], int]] = {}
-_VALIDATED_LIMIT = 16
 
 
 def _validate_entries(value: list[Any], key: str) -> None:
