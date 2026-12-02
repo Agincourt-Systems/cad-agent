@@ -7,14 +7,13 @@ returns one check record; a bad reference fails that check alone (ADR 0021).
 
 from __future__ import annotations
 
-from math import isfinite, sqrt
-from numbers import Real
+from math import sqrt
 from pathlib import Path
 from typing import Any, cast
 
 from cadx.check_refs import checked_object_index, numeric_expectation, numeric_status, resolve_dimension, spatial_list
 from cadx.files import read_json
-from cadx.shared import require_vector3, resolve_export_path
+from cadx.shared import require_finite, require_vector3, resolve_export_path
 
 
 def _resolve_dimension_or_error(spatial: dict[str, Any], check: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
@@ -425,20 +424,6 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
     return result
 
 
-def _finite(value: Any, name: str) -> float:
-    """Return ``value`` as a float, or raise ``ValueError`` naming ``name``.
-
-    Rejects booleans (``float(True)`` is 1), strings, and non-finite numbers,
-    which would match a bend by coincidence or put NaN into ``checks.json``.
-    """
-
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
-    if not isfinite(value):
-        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
-    return float(value)
-
-
 def _bend_clause_matches(bends: list[tuple[int, dict[str, Any]]], key: str, wanted: float, tolerance: float) -> bool:
     """Whether some bend row states ``key`` within ``tolerance`` of ``wanted``.
 
@@ -454,7 +439,7 @@ def _bend_clause_matches(bends: list[tuple[int, dict[str, Any]]], key: str, want
         value = bend.get(key)
         if value is None:
             continue
-        if abs(_finite(value, f"bends.json row {index} {key}") - wanted) <= tolerance:
+        if abs(require_finite(value, f"bends.json row {index} {key}") - wanted) <= tolerance:
             matched = True
     return matched
 
@@ -500,8 +485,8 @@ def check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | N
         }
 
     # A non-finite clause would be echoed into ``expected`` as Infinity/NaN.
-    numeric = {key: _finite(check[key], f"bend {key}") for key in ("count", "angle", "inside_radius") if key in check}
-    tolerance = _finite(check.get("tolerance", 0), "bend tolerance")
+    numeric = {key: require_finite(check[key], f"bend {key}") for key in ("count", "angle", "inside_radius") if key in check}
+    tolerance = require_finite(check.get("tolerance", 0), "bend tolerance")
     indexed = list(enumerate(table.get("bends", [])))
     if label is not None:
         indexed = [(index, bend) for index, bend in indexed if bend.get("label") == label]

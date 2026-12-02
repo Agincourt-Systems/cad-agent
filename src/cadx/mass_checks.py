@@ -12,23 +12,7 @@ from numbers import Real
 from typing import Any
 
 from cadx.check_refs import resolve_dimension
-from cadx.shared import point_segment_distance, require_vector3
-
-
-def _finite_number(value: Any, name: str) -> float:
-    """Return a scalar check input as a float, or raise ``ValueError`` naming it.
-
-    A record must hold only finite numbers, since agents parse ``checks.json``
-    with strict JSON parsers (LOG 2026-12-01, C2). Requirement validation
-    (ADR 0060) accepts YAML ``.inf`` and ``.nan`` as numbers, so this rejects
-    them, and also booleans and non-numbers when a check is built in code.
-    """
-
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
-    if not isfinite(value):
-        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
-    return float(value)
+from cadx.shared import point_segment_distance, require_finite, require_vector3
 
 
 def _support_point(value: Any, name: str) -> list[float]:
@@ -91,7 +75,7 @@ def check_center_of_mass(spatial: dict[str, Any], check: dict[str, Any]) -> dict
     """Assert a center of mass against a target point or an axis-aligned region."""
 
     tolerance = check.get("tolerance", 0)
-    _finite_number(tolerance, "center_of_mass tolerance")
+    require_finite(tolerance, "center_of_mass tolerance")
     observed, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     if error is not None:
         return {"id": check["id"], "type": "center_of_mass", "status": "fail", "error": error, "tolerance": tolerance}
@@ -190,12 +174,12 @@ def check_stability(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str,
     """
 
     support = [_support_point(point, f"stability support[{index}]") for index, point in enumerate(check["support"])]
-    min_margin = _finite_number(check.get("min_margin", 0.0), "stability min_margin")
+    min_margin = require_finite(check.get("min_margin", 0.0), "stability min_margin")
     com_height = check.get("com_height")
     if com_height is not None:
-        com_height = _finite_number(com_height, "stability com_height")
+        com_height = require_finite(com_height, "stability com_height")
     if "min_tip_angle_deg" in check:
-        _finite_number(check["min_tip_angle_deg"], "stability min_tip_angle_deg")
+        require_finite(check["min_tip_angle_deg"], "stability min_tip_angle_deg")
 
     observed_com, error = _resolve_center_of_mass(spatial, check.get("target", "assembly"))
     if error is not None:

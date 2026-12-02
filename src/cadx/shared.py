@@ -78,6 +78,22 @@ def resolve_export_path(run_dir: Path, export_path: str) -> Path:
     return run_dir / path.name
 
 
+def require_finite(value: Any, name: str) -> float:
+    """Return a scalar input as a float, or raise ``ValueError`` starting with ``name``.
+
+    The scalar counterpart of :func:`require_vector3`: booleans (``float(True)``
+    is 1), strings, and non-finite numbers are rejected. Requirement validation
+    (ADR 0060) accepts YAML ``.inf`` and ``.nan`` as numbers, and a record that
+    holds one is not strict JSON.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
+    if not isfinite(value):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
+    return float(value)
+
+
 class SpatialFactsError(Exception):
     """``spatial.json`` has an object or feature list that is not a list.
 
