@@ -95,7 +95,9 @@ def placed_object(entry: dict[str, Any]) -> Any:
     placement_position(placement, name)
     # build123d refuses to locate an empty shape; it is the same shape at
     # every position, so the unchanged object is the placed one.
-    if getattr(obj, "is_null", False) is True:
+    # ``is_null`` is a property in build123d 0.10; call it where it is a method.
+    is_null = getattr(obj, "is_null", False)
+    if (is_null() if callable(is_null) else is_null) is True:
         return obj
     if isinstance(placement, (list, tuple, dict)):
         raise ValueError(
@@ -244,7 +246,9 @@ def _location_from(value: Any, name: str = "mate frame") -> Any:
 
     Orientation is honored only on real ``Location`` values; sequence and
     mapping forms are translation-only by design. ``name`` starts the
-    ``ValueError`` for a malformed frame.
+    ``ValueError`` for a malformed frame. ``value`` is never ``None``:
+    ``_mate_frames`` rejects a ``None`` frame and every caller skips a
+    ``None`` parent placement.
     """
 
     from build123d import Location
@@ -252,8 +256,7 @@ def _location_from(value: Any, name: str = "mate frame") -> Any:
     if isinstance(value, Location):
         return value
     position = placement_position(value, name)
-    if position is None:
-        raise ValueError(f"cannot interpret {value!r} as a mate frame")
+    assert position is not None  # value is not None (see docstring)
     return Location(tuple(position))
 
 
@@ -263,7 +266,10 @@ def _mate_frames(entry: dict[str, Any], parent: dict[str, Any]) -> tuple[Any, An
 
     The joint spelling reads ``RigidJoint.relative_location`` off both shapes;
     a missing joint name raises so the caller degrades it to a ``mate_failed``
-    warning naming the part and joint.
+    warning naming the part and joint. A ``None`` anchor or target raises the
+    same way: ``mate()`` forbids it, but ``publish(mate=...)`` also takes a
+    hand-built spec mapping. This is the only ``None`` check on the frames;
+    both resolution functions call this first.
     """
 
     spec = entry["mate"]
@@ -277,6 +283,12 @@ def _mate_frames(entry: dict[str, Any], parent: dict[str, Any]) -> tuple[Any, An
         if target_name not in parent_joints:
             raise ValueError(f"no joint {target_name!r} on {parent['label']!r}")
         return joints[joint_name].relative_location, parent_joints[target_name].relative_location
+    for frame in ("anchor", "target"):
+        if spec[frame] is None:
+            raise ValueError(
+                f"{_frame_names(entry, parent)[frame]} is None: cannot interpret None as a mate frame; "
+                "build the spec with mate(...)"
+            )
     return spec["anchor"], spec["target"]
 
 
@@ -330,8 +342,8 @@ def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
         # (the parent's placement included) carries a rotation.
         anchor_position = translation_only(anchor, names["anchor"])
         target_position = translation_only(target, names["target"])
-        if anchor_position is None or target_position is None:
-            raise ValueError("synthetic mates need 3-sequence anchor/target frames")
+        # _mate_frames rejected a None frame, so neither position is None.
+        assert anchor_position is not None and target_position is not None
         parent_position = translation_only(parent.get("placement"), names["parent"]) or [0.0, 0.0, 0.0]
         pose_offset = [0.0, 0.0, travel]
         return [
