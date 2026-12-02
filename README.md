@@ -130,6 +130,18 @@ subcommand prints `{"status": "error", "message": ...}`.
 | `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, an input file (design, params, requirements) is missing or malformed, or an error |
 | `publish` | the run was published | the hub rejected it, or an error |
 
+A run directory that does not exist, or is not a directory, stops every
+subcommand that takes one (`inspect`, `render`, `shots`, `evaluate`, `sweep`,
+`compare` on either side, `bom`, `publish`) with the message
+`run directory not found: PATH`, exit 1, no traceback, and nothing written.
+It is checked before any option value. A run directory that lacks the file a
+command reads stops it the same way with `run directory PATH has no NAME`:
+`diagnostics.json` for `inspect`, `shots`, and `bom` (and for `render` when
+there is no `spatial.json` to read), and `spatial.json` for `evaluate` and
+`bom`. `compare` keeps exit 2 for a directory without `spatial.json`,
+`publish` names a missing `diagnostics.json` itself, and a `parametric`
+check fails alone when the run has no `source_snapshot.py`.
+
 Exit 2 means the command could not start: an argparse usage error, an invalid
 option value (`shots --views`/`--light`, `publish` without exactly one of
 `--project`/`--project-id`), or a missing optional dependency (`publish`
@@ -299,7 +311,8 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   changed status, and every compared number agrees within
   `math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)`.
 - A run directory without `spatial.json` prints
-  `{"status": "error", "message": ...}` naming it, and exits 2. So does a
+  `{"status": "error", "message": ...}` naming it, and exits 2 (a path that
+  is not a directory exits 1; see "Exit codes"). So does a
   vector metric (or a `bbox.min`/`bbox.max` used for `bbox.center`) that is
   not three finite numbers; the message names the object, metric, and run
   (ADR 0072).

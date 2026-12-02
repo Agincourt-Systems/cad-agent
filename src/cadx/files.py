@@ -150,6 +150,31 @@ def load_requirements(path: Path) -> dict[str, Any]:
     return requirements
 
 
+class RunDirectoryError(ValueError):
+    """A run directory, or an artifact a command reads from it, is missing.
+
+    An input error, like :class:`ParamsFileError`: the CLI reports it as a
+    JSON error without a traceback (ADR 0061 convention).
+    """
+
+
+def check_run_dir(run_dir: Path, required: tuple[str, ...] = ()) -> None:
+    """Raise :class:`RunDirectoryError` unless ``run_dir`` can be read.
+
+    ``run_dir`` must be a directory (message ``run directory not found:
+    PATH``, the path as given) holding each file named in ``required``
+    (message ``run directory PATH has no NAME``, for the first one missing).
+    Checked before a command writes anything, so a typo in the path creates
+    nothing on disk.
+    """
+
+    if not run_dir.is_dir():
+        raise RunDirectoryError(f"run directory not found: {run_dir}")
+    for name in required:
+        if not (run_dir / name).is_file():
+            raise RunDirectoryError(f"run directory {run_dir} has no {name}")
+
+
 def write_yaml(path: Path, payload: dict[str, Any]) -> None:
     """Write resolved YAML in a stable key order."""
 

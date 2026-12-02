@@ -48,9 +48,9 @@ def test_inspect_missing_run_dir_emits_json_error(tmp_path):
     # stdout must still be a single parseable JSON object.
     payload = json.loads(result.stdout)
     assert payload["status"] == "error"
-    assert isinstance(payload["message"], str) and payload["message"]
-    # The traceback stays available for humans on stderr.
-    assert result.stderr.strip()
+    assert payload["message"] == "run directory not found: /nonexistent/xyz"
+    # A missing run directory is an input error, not a defect: no traceback.
+    assert result.stderr == ""
 
 
 def test_evaluate_missing_run_dir_emits_json_error(tmp_path):
@@ -63,8 +63,9 @@ def test_evaluate_missing_run_dir_emits_json_error(tmp_path):
     assert result.returncode != 0
     payload = json.loads(result.stdout)
     assert payload["status"] == "error"
-    assert isinstance(payload["message"], str) and payload["message"]
-    assert result.stderr.strip()
+    # The run directory is reported before the requirements file.
+    assert payload["message"] == "run directory not found: /nonexistent/xyz"
+    assert result.stderr == ""
 
 
 def test_init_creates_agent_editable_project_files(tmp_path):

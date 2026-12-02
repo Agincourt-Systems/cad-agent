@@ -18,7 +18,7 @@ from typing import Any
 from cadx.check_refs import SpatialFactsError
 from cadx.dfm import evaluate_manufacturability
 from cadx.feature_checks import check_feature_alignment, check_feature_count, check_feature_dimension
-from cadx.files import RequirementsFileError, read_json, write_json
+from cadx.files import RequirementsFileError, check_run_dir, read_json, write_json
 from cadx.mass_checks import check_center_of_mass, check_stability
 from cadx.object_checks import (
     check_bend,
@@ -316,10 +316,13 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
 def evaluate_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> dict[str, Any]:
     """Evaluate ``requirements.yaml`` against a run's spatial facts.
 
-    Raises :class:`RequirementsFileError` (a ``ValueError``) before anything
-    is written when :func:`load_checks` rejects the file (ADR 0069).
+    Raises :class:`RunDirectoryError` when ``run_dir`` is not a directory or
+    has no ``spatial.json``, and :class:`RequirementsFileError` when
+    :func:`load_checks` rejects the file (ADR 0069); both are ``ValueError``
+    subclasses raised before anything is written.
     """
 
+    check_run_dir(run_dir, ("spatial.json",))
     spatial = read_json(run_dir / "spatial.json")
     checks = load_checks(requirements_path)
     results = [_evaluate_check(spatial, check, run_dir, timeout, position) for position, check in enumerate(checks)]
