@@ -39,7 +39,7 @@ def reference_render(batches, size, project=renderer._project_iso, light=None) -
     all_x = [point[0] for face in faces for point in face["points"]]
     all_y = [point[1] for face in faces for point in face["points"]]
     min_x, max_x, min_y, max_y = min(all_x), max(all_x), min(all_y), max(all_y)
-    margin = 48
+    margin = renderer._fit_margin(size)  # 48 px on any canvas of 192 px or more
     scale = min(
         (size[0] - margin * 2) / max(max_x - min_x, 1e-6),
         (size[1] - margin * 2) / max(max_y - min_y, 1e-6),
@@ -169,12 +169,14 @@ def test_composite_helper_matches_full_canvas_overlay(points):
     assert scratch.getbbox() is None
 
 
-def test_cropped_composite_matches_reference_for_offcanvas_facet(tmp_path):
-    """A facet whose bbox extends past the canvas edge is clipped the same way.
+def test_cropped_composite_matches_reference_on_a_small_canvas(tmp_path):
+    """A small canvas composites the same way as the full-canvas reference.
 
-    The scene fit keeps facets 48 px inside the canvas, so only a canvas
-    narrower than twice that margin (negative fit scale) puts a facet off the
-    edge; that is the case where the crop box must be clamped.
+    Before the small-canvas fix, a canvas narrower than twice the 48 px margin
+    gave a negative fit scale and put facets off the edge, which exercised the
+    crop-box clamp here. The fit margin now shrinks with the canvas, so the
+    fit keeps every facet on it; the clamp is covered with off-canvas points
+    by ``test_composite_helper_matches_full_canvas_overlay``.
     """
 
     glass = MATERIALS["glass"]

@@ -99,6 +99,9 @@ payload). The command exits 0 with `status: "ok"` when at least one output
 was produced, or when there was nothing to render. It exits 1 with
 `status: "error"` and a `message` only when every attempted output failed;
 `render` still writes the contact sheet (placeholders only) and the manifest.
+A view or section that comes out empty without failing (a section plane that
+misses the part) is also left out and its stale SVG deleted, with no warning;
+an unreadable STEP export deletes every stale view and section SVG.
 
 If `build123d` is not installed, `cadx run` still starts and reports a clear
 dependency error when the design source imports `build123d`.
