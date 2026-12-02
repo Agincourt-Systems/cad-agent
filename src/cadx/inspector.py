@@ -9,7 +9,8 @@ agent needs immediately.
 from __future__ import annotations
 
 from functools import partial
-from math import atan2, cos, degrees, pi, sin, sqrt
+from itertools import product
+from math import atan2, cos, degrees, floor, pi, sin, sqrt
 from pathlib import Path
 from typing import Any, Callable
 
@@ -269,6 +270,7 @@ def _end_is_open(
     offset: float,
     radius: float,
     faces_decide: Callable[[], bool | None] | None = None,
+    closes_inward: Callable[[], bool] | None = None,
 ) -> bool:
     """True when there is no material just beyond one end of a cylinder.
 
@@ -282,6 +284,12 @@ def _end_is_open(
     cost. For the others, ``faces_decide`` (a call of the
     :func:`_end_topology` test) gives the answer when it can; the classifier
     answers only when it returns ``None``.
+
+    The probes see only the first 1e-3 mm beyond the end, where a ball end
+    or a point sharper than 90 degrees has not yet left the wall by 1e-3 mm.
+    An end they call open is therefore closed when ``closes_inward`` (a call
+    of the :func:`_end_closure` test) finds the surface beyond it coming
+    inside the circle.
     """
 
     unit = _unit(axis)
@@ -297,9 +305,8 @@ def _end_is_open(
     if not probes:
         return True
     decided = None if faces_decide is None else faces_decide()
-    if decided is not None:
-        return decided
-    return not any(inside(point) for point in probes)
+    is_open = decided if decided is not None else not any(inside(point) for point in probes)
+    return is_open and not (closes_inward is not None and closes_inward())
 
 
 def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float, float], bool | None] | None:
@@ -335,42 +342,22 @@ def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float,
         return None
 
     from OCP.BRep import BRep_Tool
-    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
-    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d
     from OCP.GeomLProp import GeomLProp_SLProps
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopExp import TopExp, TopExp_Explorer
-    from OCP.TopoDS import TopoDS
-    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    from OCP.TopAbs import TopAbs_REVERSED
 
-    faces_of_edge = TopTools_IndexedDataMapOfShapeListOfShape()
-    TopExp.MapShapesAndAncestors_s(solids[0].wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of_edge)
+    faces_of_edge = _faces_of_edges(solids)
 
     def verdict(face: Any, center: list[float], axis: list[float], offset: float, radius: float) -> bool | None:
         unit = _unit(axis)
         outward = [u if offset >= 0 else -u for u in unit]
         ring = radius - min(_END_PROBE_OFFSET, radius / 2)
         probe_deg = degrees(atan2(_END_PROBE_OFFSET, ring - radius))
-        covered = 0.0
+        across = _faces_across_end(faces_of_edge, face, center, unit, offset, radius)
+        if across is None:
+            return None
         verdicts: set[bool] = set()
-        explorer = TopExp_Explorer(face.wrapped, TopAbs_EDGE)
-        while explorer.More():
-            edge = TopoDS.Edge_s(explorer.Current())
-            explorer.Next()
-            curve = BRepAdaptor_Curve(edge)
-            if curve.GetType() != GeomAbs_Circle:
-                continue  # the seam, or an end that is not a circle
-            circle = curve.Circle()
-            along = _dot([e - c for e, c in zip(vector_from(circle.Location().Coord()), center, strict=True)], unit)
-            if abs(along - offset) > _END_EDGE_TOLERANCE or abs(circle.Radius() - radius) > _END_EDGE_TOLERANCE:
-                continue  # the other end
-            covered += curve.LastParameter() - curve.FirstParameter()
-            # First/Last, not iteration: iterating an OCP list costs 0.3 ms.
-            ancestors = faces_of_edge.FindFromKey(edge)
-            if ancestors.Size() != 2:  # pragma: no cover - an edge of a valid solid bounds exactly two faces
-                return None
-            first = ancestors.First()
-            other = TopoDS.Face_s(ancestors.Last() if first.IsSame(face.wrapped) else first)
+        for edge, other in across:
             pcurve = BRepAdaptor_Curve2d(edge, other)
             # The bare surface, not BRepGProp_Face: that one computes the
             # face's parametric bounds over every wire, and the plate face
@@ -392,11 +379,171 @@ def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float,
                 if abs(theta - probe_deg) <= _END_TOPOLOGY_MARGIN_DEG:
                     return None
                 verdicts.add(theta < probe_deg)
-        if covered < 2 * pi - _FULL_TURN_TOLERANCE or len(verdicts) != 1:
+        if len(verdicts) != 1:
             return None
         return verdicts.pop()
 
     return verdict
+
+
+def _faces_of_edges(solids: list[Any]) -> Any:
+    """OCCT map from each edge of some build123d solids to the faces it
+    bounds."""
+
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    faces_of_edge = TopTools_IndexedDataMapOfShapeListOfShape()
+    for solid in solids:
+        # Adds to the map; it does not clear it.
+        TopExp.MapShapesAndAncestors_s(solid.wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of_edge)
+    return faces_of_edge
+
+
+def _faces_across_end(
+    faces_of_edge: Any, face: Any, center: list[float], unit: list[float], offset: float, radius: float
+) -> list[tuple[Any, Any]] | None:
+    """Each circle edge of a cylindrical face at one end, with the face on
+    its other side; ``None`` unless those edges make one full circle.
+
+    ``center`` is the cylinder's mid-depth axis point, ``unit`` its unit
+    axis, ``offset`` the signed axial distance to the end, and ``radius``
+    the cylinder radius (mm). An edge belongs to the end when its centre and
+    radius agree within ``_END_EDGE_TOLERANCE``.
+    """
+
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    covered = 0.0
+    across = []
+    explorer = TopExp_Explorer(face.wrapped, TopAbs_EDGE)
+    while explorer.More():
+        edge = TopoDS.Edge_s(explorer.Current())
+        explorer.Next()
+        curve = BRepAdaptor_Curve(edge)
+        if curve.GetType() != GeomAbs_Circle:
+            continue  # the seam, or an end that is not a circle
+        circle = curve.Circle()
+        along = _dot([e - c for e, c in zip(vector_from(circle.Location().Coord()), center, strict=True)], unit)
+        if abs(along - offset) > _END_EDGE_TOLERANCE or abs(circle.Radius() - radius) > _END_EDGE_TOLERANCE:
+            continue  # the other end
+        covered += curve.LastParameter() - curve.FirstParameter()
+        if not faces_of_edge.Contains(edge):
+            return None  # a face outside every solid, as in a bare shell
+        # First/Last, not iteration: iterating an OCP list costs 0.3 ms.
+        ancestors = faces_of_edge.FindFromKey(edge)
+        if ancestors.Size() != 2:  # pragma: no cover - an edge of a valid solid bounds exactly two faces
+            return None
+        first = ancestors.First()
+        across.append((edge, TopoDS.Face_s(ancestors.Last() if first.IsSame(face.wrapped) else first)))
+    if covered < 2 * pi - _FULL_TURN_TOLERANCE:
+        return None
+    return across
+
+
+def _end_closure(shape: Any) -> Callable[[Any, list[float], list[float], float, float], bool]:
+    """Return a test of whether the surface beyond a hole's end comes inside
+    the end circle, which closes the end (ADR 0066; LOG.md 2026-12-01, the
+    ball-end and sharp-point item).
+
+    The rule: an end is closed when every face across its end circle is a
+    cone, sphere, or torus about the hole's axis that lies wholly beyond the
+    end and within the circle's radius of the axis. Such a face comes inside
+    the circle, to the axis (a ball end, a drill point of any angle) or to a
+    narrower circle (a fillet down to a floor, a conical step down to a
+    narrower bore, a taper), and the cylinder ends there as it ends on a flat
+    floor or an annular shoulder. A face that grows past the circle (a
+    countersink, a filleted mouth, a spherical cavity) or any other face (a
+    cross bore, a plane around the circle) does not close the end.
+
+    The probes of :func:`_end_is_open` answer the question 1e-3 mm beyond
+    the end, where a surface that leaves the wall tangentially, or at less
+    than 45 degrees to the axis, has not yet reached the ring they test.
+    This test looks at the whole face instead.
+
+    The returned test takes the hole's cylindrical face, its mid-depth axis
+    point, axis, the signed axial offset of the end, and the radius (mm), and
+    gives True when the end is closed this way. It holds for shapes of
+    several solids: the face across the circle is in the hole's own solid,
+    and another solid can only add material.
+    """
+
+    faces_of_edge = _faces_of_edges(shape.solids())
+
+    def closes_inward(face: Any, center: list[float], axis: list[float], offset: float, radius: float) -> bool:
+        unit = _unit(axis)
+        across = _faces_across_end(faces_of_edge, face, center, unit, offset, radius)
+        if across is None:
+            return False
+        outward = [u if offset >= 0 else -u for u in unit]
+        end_center = [c + offset * u for c, u in zip(center, unit, strict=True)]
+        return all(_inside_beyond(other, end_center, outward, radius) for _, other in across)
+
+    return closes_inward
+
+
+def _inside_beyond(face: Any, end_center: list[float], outward: list[float], radius: float) -> bool:
+    """True when a ``TopoDS_Face`` is a cone, sphere, or torus about the line
+    through ``end_center`` along ``outward`` (a unit vector) that lies beyond
+    the plane through ``end_center``, within ``radius`` (mm) of the line, and
+    somewhere inside ``radius``. See :func:`_end_closure`.
+    """
+
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus
+    from OCP.GeomAdaptor import GeomAdaptor_Surface
+
+    # The bare surface (located), not BRepAdaptor_Surface: that one reads the
+    # face's bounds over every wire, and the plate face around 100 holes has
+    # 101 of them.
+    adaptor = GeomAdaptor_Surface(BRep_Tool.Surface_s(face))
+    surface_type = adaptor.GetType()
+    if surface_type == GeomAbs_Cone:
+        # A right circular cone holds no circles but those about its own
+        # axis, so this one is about the hole's axis. Its radius and axial
+        # position are linear in v (see _cone_feature), so the two v bounds
+        # bound the face.
+        cone = adaptor.Cone()
+        origin = vector_from(cone.Location().Coord())
+        direction = vector_from(cone.Axis().Direction().Coord())
+        semi_angle = cone.SemiAngle()
+        _, _, v_min, v_max = BRepTools.UVBounds_s(face)
+        ends = [
+            (
+                cone.RefRadius() + v * sin(semi_angle),
+                _dot([o + v * cos(semi_angle) * d - e for o, d, e in zip(origin, direction, end_center, strict=True)], outward),
+            )
+            for v in (v_min, v_max)
+        ]
+        beyond_and_within = all(along >= -_END_EDGE_TOLERANCE and rho <= radius + _END_EDGE_TOLERANCE for rho, along in ends)
+        return beyond_and_within and any(rho < radius - _END_EDGE_TOLERANCE for rho, _ in ends)
+    if surface_type == GeomAbs_Torus:
+        # A torus also holds circles about other lines, its meridians: a bore
+        # can run end-on into a toroidal bend.
+        torus = adaptor.Torus()
+        offset = [p - e for p, e in zip(vector_from(torus.Location().Coord()), end_center, strict=True)]
+        along = _dot(offset, outward)
+        off_line = sqrt(max(_dot(offset, offset) - along * along, 0.0))
+        if not _axes_parallel(vector_from(torus.Axis().Direction().Coord()), outward) or off_line > _END_EDGE_TOLERANCE:
+            return False
+    elif surface_type != GeomAbs_Sphere:
+        return False
+    # A sphere through a circle about the axis is centred on the axis. A
+    # sphere or torus face cannot stay at one radius from its axis, so one
+    # that fits within the radius comes inside it. Its box in a frame along
+    # the axis bounds it.
+    from build123d import Face, Plane
+
+    frame = Plane(origin=tuple(end_center), z_dir=tuple(outward))
+    box = _bbox_dict(frame.to_local_coords(Face(face)).bounding_box())
+    reach = max(abs(value) for value in (*box["min"][:2], *box["max"][:2]))
+    return box["min"][2] >= -_END_EDGE_TOLERANCE and reach <= radius + _END_EDGE_TOLERANCE
 
 
 def _cylinder_of(face: Any) -> tuple[list[float], list[float], float] | None:
@@ -519,6 +666,40 @@ def _countersink_target(
     return None
 
 
+def _countersink_targets(
+    sinks: list[tuple[dict[str, Any], list[float]]], bores: list[tuple[dict[str, Any], list[list[float]]]]
+) -> list[str | None]:
+    """:func:`_countersink_target` for each (conical hole, narrow-end centre)
+    in ``sinks``, in order, with the same answers.
+
+    A bore can match only when one of its end centres lies within
+    ``_COUNTERSINK_TOLERANCE`` of the narrow-end centre, so each coordinate
+    differs by at most one tolerance. With bore ends indexed in cubes of
+    that size, the bores to check are those indexed in the 27 cubes around
+    the narrow end. They are checked in their order in ``bores``, so the
+    first match is the one the full loop finds. Checking every pair was
+    quadratic in the number of holes (LOG.md 2026-12-01, item D16).
+    """
+
+    def cube(point: list[float]) -> tuple[int, ...]:
+        return tuple(floor(value / _COUNTERSINK_TOLERANCE) for value in point)
+
+    index: dict[tuple[int, ...], list[int]] = {}
+    for position, (_, ends) in enumerate(bores):
+        for end in ends:
+            index.setdefault(cube(end), []).append(position)
+    targets: list[str | None] = []
+    for sink, narrow_center in sinks:
+        x, y, z = cube(narrow_center)
+        nearby = {
+            position
+            for dx, dy, dz in product((-1, 0, 1), repeat=3)
+            for position in index.get((x + dx, y + dy, z + dz), [])
+        }
+        targets.append(_countersink_target(sink, narrow_center, [bores[position] for position in sorted(nearby)]))
+    return targets
+
+
 def _axes_parallel(axis_a: list[float], axis_b: list[float]) -> bool:
     """True when two direction vectors point along the same line (either sense)."""
 
@@ -600,11 +781,70 @@ def _bend_arc_flags(partial_cylinders: list[dict[str, Any]], bend_radii: list[fl
     return flags
 
 
+def _opposed_ends(left: dict[str, Any], right: dict[str, Any]) -> list[float] | None:
+    """Unit vector from ``left``'s axis line to ``right``'s, across the axis,
+    when the two partial cylinders are concave and bulge away from each other
+    along it, as the two ends of one obround slot do; otherwise ``None``.
+
+    Radius and alignment alone pair the wrong faces: the ends of two
+    different slots, the two arcs of a hole split by a slit (concentric),
+    and two rounded corners of a plate (convex: a slot end is surrounded by
+    material). A slot end's arc midpoint (its ``center``) lies one radius
+    beyond its axis, away from the other end; half a radius is far above
+    round-off and below any arc that is not turned away.
+    """
+
+    if left["convex"] or right["convex"]:
+        return None
+    unit = _unit(left["axis"])
+    delta = [r - lf for r, lf in zip(right["axis_pos"], left["axis_pos"], strict=True)]
+    along = _dot(delta, unit)
+    across = [d - along * u for d, u in zip(delta, unit, strict=True)]
+    if sqrt(_dot(across, across)) <= 1e-4:
+        return None  # concentric: one feature's faces, not two ends
+    direction = _unit(across)
+
+    def bulge(end: dict[str, Any]) -> float:
+        return _dot([c - p for c, p in zip(end["center"], end["axis_pos"], strict=True)], direction)
+
+    if bulge(left) > -left["radius"] / 2 or bulge(right) < right["radius"] / 2:
+        return None
+    return direction
+
+
 def _slot_features(partial_cylinders: list[dict[str, Any]], label: str) -> list[dict[str, Any]]:
-    """Detect simple obround slots from paired partial cylindrical end faces."""
+    """Detect simple obround through slots from pairs of partial cylindrical
+    end faces (``partial_cylinders`` as built by
+    :func:`_detected_topology_features`).
+
+    A slot record has ``center`` (midpoint of the two ends' arc midpoints),
+    ``axis`` (unit elongation direction, from the first end in face order to
+    the second), ``width`` (twice the end radius), and ``length`` (between
+    the two arc midpoints along ``axis``, so end to end overall), in mm.
+
+    Pairs whose elongation lies along X, Y, or Z are found first, measured
+    in world coordinates, so their records do not depend on this function's
+    general path. The ends left over are then paired in any pose: parallel
+    axes, equal radii, arc midpoints level across the elongation, and the
+    arcs turned away from each other (:func:`_opposed_ends`, which both
+    passes require).
+    """
 
     slots: list[dict[str, Any]] = []
     used: set[int] = set()
+
+    def record(left: dict[str, Any], right: dict[str, Any], axis: list[float], length: float) -> dict[str, Any]:
+        return {
+            "kind": "slot",
+            "source_object": f"obj.{label}",
+            "center": [(left["center"][index] + right["center"][index]) / 2 for index in range(3)],
+            "axis": axis,
+            "width": left["radius"] * 2,
+            "length": length,
+            "through": True,
+            "detected": True,
+        }
+
     for left_index, left in enumerate(partial_cylinders):
         if left_index in used:
             continue
@@ -621,26 +861,39 @@ def _slot_features(partial_cylinders: list[dict[str, Any]], label: str) -> list[
             stable_axes = [axis for axis in range(3) if axis not in {left["axis_index"], slot_axis}]
             if any(not _is_close(left["center"][axis], right["center"][axis], 1e-4) for axis in stable_axes):
                 continue
+            if _opposed_ends(left, right) is None:
+                continue
 
-            length = abs(delta[slot_axis])
-            slots.append(
-                {
-                    "kind": "slot",
-                    "source_object": f"obj.{label}",
-                    "center": [
-                        (left["center"][axis] + right["center"][axis]) / 2
-                        for axis in range(3)
-                    ],
-                    "axis": [
-                        1.0 if axis == slot_axis and delta[axis] >= 0 else -1.0 if axis == slot_axis else 0.0
-                        for axis in range(3)
-                    ],
-                    "width": left["radius"] * 2,
-                    "length": length,
-                    "through": True,
-                    "detected": True,
-                }
-            )
+            principal = [
+                1.0 if axis == slot_axis and delta[axis] >= 0 else -1.0 if axis == slot_axis else 0.0 for axis in range(3)
+            ]
+            slots.append(record(left, right, principal, abs(delta[slot_axis])))
+            used.update({left_index, right_index})
+            break
+
+    for left_index, left in enumerate(partial_cylinders):
+        if left_index in used:
+            continue
+        for right_index, right in enumerate(partial_cylinders[left_index + 1 :], start=left_index + 1):
+            if right_index in used:
+                continue
+            if not _is_close(left["radius"], right["radius"], 1e-4) or not left["through"] or not right["through"]:
+                continue
+            if not _axes_parallel(left["axis"], right["axis"]):
+                continue
+            direction = _opposed_ends(left, right)
+            if direction is None:
+                continue
+            delta = [r - lf for r, lf in zip(right["center"], left["center"], strict=True)]
+            unit = _unit(left["axis"])
+            level = [
+                unit[1] * direction[2] - unit[2] * direction[1],
+                unit[2] * direction[0] - unit[0] * direction[2],
+                unit[0] * direction[1] - unit[1] * direction[0],
+            ]
+            if abs(_dot(delta, level)) > 1e-4:
+                continue
+            slots.append(record(left, right, direction, abs(_dot(delta, direction))))
             used.update({left_index, right_index})
             break
 
@@ -672,6 +925,7 @@ def _detected_topology_features(
     # (ADR 0066).
     inside: _MaterialTest | None = None
     topology: Callable[[Any, list[float], list[float], float, float], bool | None] | None = None
+    closure: Callable[[Any, list[float], list[float], float, float], bool] | None = None
 
     for face in shape.faces():
         geom_type = str(getattr(face, "geom_type", ""))
@@ -725,9 +979,10 @@ def _detected_topology_features(
             convex = _is_convex(face, axis, axis_position)
             through = False
             if not convex:
-                if inside is None:
+                if inside is None or closure is None:
                     inside = _MaterialTest(shape)
                     topology = _end_topology(shape)
+                    closure = _end_closure(shape)
                 through = all(
                     _end_is_open(
                         inside,
@@ -736,6 +991,7 @@ def _detected_topology_features(
                         sense * extent / 2,
                         radius,
                         None if topology is None else partial(topology, face, center, axis, sense * extent / 2, radius),
+                        partial(closure, face, center, axis, sense * extent / 2, radius),
                     )
                     for sense in (1.0, -1.0)
                 )
@@ -786,8 +1042,7 @@ def _detected_topology_features(
     for feature in detected:
         id_counters[feature["kind"]] = id_counters.get(feature["kind"], 0) + 1
         feature.setdefault("id", f"feat.auto_{label}_{feature['kind']}_{id_counters[feature['kind']]}")
-    for sink, narrow_center in sinks:
-        target = _countersink_target(sink, narrow_center, bores)
+    for (sink, _), target in zip(sinks, _countersink_targets(sinks, bores), strict=True):
         if target is not None:
             sink["countersink_of"] = target
     return detected
