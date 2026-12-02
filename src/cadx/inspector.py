@@ -9,7 +9,8 @@ agent needs immediately.
 from __future__ import annotations
 
 from functools import partial
-from math import atan2, cos, degrees, pi, sin, sqrt
+from itertools import product
+from math import atan2, cos, degrees, floor, pi, sin, sqrt
 from pathlib import Path
 from typing import Any, Callable
 
@@ -661,6 +662,40 @@ def _countersink_target(
     return None
 
 
+def _countersink_targets(
+    sinks: list[tuple[dict[str, Any], list[float]]], bores: list[tuple[dict[str, Any], list[list[float]]]]
+) -> list[str | None]:
+    """:func:`_countersink_target` for each (conical hole, narrow-end centre)
+    in ``sinks``, in order, with the same answers.
+
+    A bore can match only when one of its end centres lies within
+    ``_COUNTERSINK_TOLERANCE`` of the narrow-end centre, so each coordinate
+    differs by at most one tolerance. With bore ends indexed in cubes of
+    that size, the bores to check are those indexed in the 27 cubes around
+    the narrow end. They are checked in their order in ``bores``, so the
+    first match is the one the full loop finds. Checking every pair was
+    quadratic in the number of holes (LOG.md 2026-12-01, item D16).
+    """
+
+    def cube(point: list[float]) -> tuple[int, ...]:
+        return tuple(floor(value / _COUNTERSINK_TOLERANCE) for value in point)
+
+    index: dict[tuple[int, ...], list[int]] = {}
+    for position, (_, ends) in enumerate(bores):
+        for end in ends:
+            index.setdefault(cube(end), []).append(position)
+    targets: list[str | None] = []
+    for sink, narrow_center in sinks:
+        x, y, z = cube(narrow_center)
+        nearby = {
+            position
+            for dx, dy, dz in product((-1, 0, 1), repeat=3)
+            for position in index.get((x + dx, y + dy, z + dz), [])
+        }
+        targets.append(_countersink_target(sink, narrow_center, [bores[position] for position in sorted(nearby)]))
+    return targets
+
+
 def _axes_parallel(axis_a: list[float], axis_b: list[float]) -> bool:
     """True when two direction vectors point along the same line (either sense)."""
 
@@ -1003,8 +1038,7 @@ def _detected_topology_features(
     for feature in detected:
         id_counters[feature["kind"]] = id_counters.get(feature["kind"], 0) + 1
         feature.setdefault("id", f"feat.auto_{label}_{feature['kind']}_{id_counters[feature['kind']]}")
-    for sink, narrow_center in sinks:
-        target = _countersink_target(sink, narrow_center, bores)
+    for (sink, _), target in zip(sinks, _countersink_targets(sinks, bores), strict=True):
         if target is not None:
             sink["countersink_of"] = target
     return detected
