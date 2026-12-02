@@ -386,7 +386,10 @@ be read as current. `cadx sweep` writes no result file and leaves
 - `interference` — no pair of solids overlaps (BREP intersection volume). The
   record's `method` is `exact` when every selected object has a STEP export.
   Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
-  record adds `fallback_reason` and `objects_without_step`.
+  record adds `fallback_reason` and `objects_without_step`. Without
+  `between` the check ranges over every object; on a run with fewer than two
+  objects it fails with an `error` giving the object count, since there is
+  no pair to measure.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
   The observed center of mass (for `stability` too), `expected`, `region.min`,
   and `region.max` must each be three finite numbers, and `tolerance` must be

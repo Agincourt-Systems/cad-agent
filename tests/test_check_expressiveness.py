@@ -107,9 +107,9 @@ def test_interference_with_one_object_reports_no_pair(tmp_path):
     (run_dir / "spatial.json").write_text(json.dumps(spatial), encoding="utf-8")
     record = _evaluate(tmp_path, [{"id": "i", "type": "interference"}], run_dir=run_dir)["i"]
 
-    assert record["method"] == "aabb"
-    assert "fewer than two" in record["fallback_reason"]
-    assert record["objects_without_step"] == ["left"]
+    # No pair measured is a failure, not a pass (LOG 2026-12-01, D6).
+    assert record["status"] == "fail"
+    assert record["error"] == "interference needs two objects to compare: the run has 1 object, no pair to measure"
 
 
 @pytest.mark.kernel
