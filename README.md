@@ -300,14 +300,27 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   `changes.features.renumbered` maps each renumbered left id to its right
   id. A renumbering alone is not a change. `changed` is keyed by the left
   id, and other facts (`through`, `depth`, `area`) are reported there.
-- Detected features that geometry does not pair are then paired by id
-  (same id, `kind`, and `source_object`), as before ADR 0071. A part moved
-  by a parameter edit, or a plate whose faces moved when it was resized,
-  therefore shows each moved feature once under `changed` with its left and
-  right `center`. Only a feature that both moved and was renumbered is
-  removed plus added. When an edit adds a feature that is detected first
-  and also moves the others, the id pass can pair a feature with the one
-  that took its number, as id pairing always could.
+- Detected features that geometry does not pair are then paired by least
+  displacement (ADR 0080). For each `kind` and `source_object`, the pass
+  makes as many pairs as there are ids present in both runs (the pairs that
+  same-id pairing would make, so `added` and `removed` are as long as under
+  id pairing), and chooses them to minimise the total squared distance
+  between paired `center`s. Two records with different ids may pair only
+  when their other locating facts (`normal`, `axis`, `diameter`, `width`)
+  agree within the tolerance; a resized hole pairs only with its own id.
+  Equal totals go to the pairing that keeps the most ids. A part moved by a
+  parameter edit, or a plate whose faces moved when it was resized, shows
+  each moved feature once under `changed` with its left and right `center`,
+  and `renumbered` stays empty. When an edit adds a feature that is
+  detected first and also moves the others, the added feature is the one
+  in `added` and the moved ones are `changed` and `renumbered`. Limits: an
+  added or removed feature combined with a move larger than about half the
+  feature pitch, or larger than the gap between the added feature and the
+  nearest old one, can be read as the shorter move; a pattern moved by exactly
+  its pitch pairs its coincident features geometrically (one removed, one
+  added); a rotation is not modelled. The pass is an exact assignment,
+  O(N³) in the group size: 0.6 to 3 s for a 500-feature group, on top of
+  about 3.5 s for the geometric pass.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
@@ -319,7 +332,11 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   is not a directory exits 1; see "Exit codes"). So does a
   vector metric (or a `bbox.min`/`bbox.max` used for `bbox.center`) that is
   not three finite numbers; the message names the object, metric, and run
-  (ADR 0072).
+  (ADR 0072). So does a malformed `spatial.json`: a top level that is not an
+  object, an `objects` or `features` value that is present but not a list
+  (`null` included), an object without a string `id`, or a feature whose
+  `id` is not a string; the message names the file and the key. A feature
+  entry with no `id` at all is skipped.
 
 ## Requirement check types
 
