@@ -8,7 +8,8 @@ agent needs immediately.
 
 from __future__ import annotations
 
-from math import cos, degrees, pi, sin, sqrt
+from functools import partial
+from math import atan2, cos, degrees, pi, sin, sqrt
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,6 +71,14 @@ _SHEET_HOLE_RADIUS_TOLERANCE = 0.05
 # uniform; each open end costs one classifier call per probe.
 _END_PROBE_OFFSET = 1e-3
 _END_PROBE_COUNT = 4
+
+# The face across a hole's end circle answers the probes without the
+# classifier (:func:`_end_topology`) unless its tangent lies within this many
+# degrees of the probe direction, where the faces' curvature over the probe's
+# 1.4e-3 mm could put the probe on either side. A circle edge belongs to the
+# end being tested when its centre and radius agree within this many mm.
+_END_TOPOLOGY_MARGIN_DEG = 5.0
+_END_EDGE_TOLERANCE = 1e-4
 
 # Keys of a confirming detection that never move onto the explicit record
 # (ADR 0066): identity, the ``detected`` provenance tag that
@@ -210,46 +219,69 @@ def _is_convex(face: Any, axis: list[float], origin: list[float]) -> bool:
     return _dot(normal, radial) > 0
 
 
-def _material_test(shape: Any) -> Callable[[list[float]], bool]:
-    """Return a test of whether a point (mm) lies inside any solid of ``shape``.
+class _MaterialTest:
+    """Whether a point (mm) lies inside any solid of a shape.
 
     Uses one OCCT classifier per solid, reused for every point:
     ``Solid.is_inside`` builds a new classifier per call and is about ten
-    times slower, which made a 100-hole plate take 17 s to inspect. A point
-    outside a solid's bounding box skips that solid's classifier; through
-    holes in a plate never reach it. A point on a face counts as inside, as
-    in ``Solid.is_inside``.
+    times slower, which made a 100-hole plate take 17 s to inspect. A
+    classifier is built on a solid's first use, since :func:`_end_topology`
+    usually answers without one. A point outside a solid's bounding box
+    skips that solid's classifier; through holes in a plate never reach it.
+    A point on a face counts as inside, as in ``Solid.is_inside``.
     """
 
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.gp import gp_Pnt
-    from OCP.TopAbs import TopAbs_IN
+    def __init__(self, shape: Any) -> None:
+        # [bounding box, solid, classifier or None until first used]
+        self._solids: list[list[Any]] = [[_bbox_dict(solid.bounding_box()), solid, None] for solid in shape.solids()]
 
-    solids = [(_bbox_dict(solid.bounding_box()), BRepClass3d_SolidClassifier(solid.wrapped)) for solid in shape.solids()]
+    def _boxed(self, point: list[float]) -> list[list[Any]]:
+        return [
+            entry
+            for entry in self._solids
+            if all(low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, entry[0]["min"], entry[0]["max"], strict=True))
+        ]
 
-    def inside(point: list[float]) -> bool:
-        for bbox, classifier in solids:
-            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"], strict=True)):
-                continue
+    def may_be_inside(self, point: list[float]) -> bool:
+        """False when the point lies outside every solid's bounding box."""
+
+        return bool(self._boxed(point))
+
+    def __call__(self, point: list[float]) -> bool:
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.gp import gp_Pnt
+        from OCP.TopAbs import TopAbs_IN
+
+        for entry in self._boxed(point):
+            if entry[2] is None:
+                entry[2] = BRepClass3d_SolidClassifier(entry[1].wrapped)
+            classifier = entry[2]
             classifier.Perform(gp_Pnt(*point), 1e-6)
             if classifier.State() == TopAbs_IN or classifier.IsOnAFace():
                 return True
         return False
 
-    return inside
-
 
 def _end_is_open(
-    inside: Callable[[list[float]], bool], center: list[float], axis: list[float], offset: float, radius: float
+    inside: _MaterialTest,
+    center: list[float],
+    axis: list[float],
+    offset: float,
+    radius: float,
+    faces_decide: Callable[[], bool | None] | None = None,
 ) -> bool:
     """True when there is no material just beyond one end of a cylinder.
 
-    ``inside`` is a :func:`_material_test`. ``center`` is the cylinder's
-    mid-depth point on its axis (mm) and ``offset`` the signed axial distance
-    from it to the end being tested. The probes sit just beyond the end on a
-    ring just inside the wall, so an annular shoulder such as a counterbore
-    floor closes the end, while a narrower bore continuing along the axis does
-    not (ADR 0066).
+    ``center`` is the cylinder's mid-depth point on its axis (mm) and
+    ``offset`` the signed axial distance from it to the end being tested.
+    The probes sit just beyond the end on a ring just inside the wall, so an
+    annular shoulder such as a counterbore floor closes the end, while a
+    narrower bore continuing along the axis does not (ADR 0066).
+
+    A probe outside every solid's bounding box is outside the material at no
+    cost. For the others, ``faces_decide`` (a call of the
+    :func:`_end_topology` test) gives the answer when it can; the classifier
+    answers only when it returns ``None``.
     """
 
     unit = _unit(axis)
@@ -257,11 +289,114 @@ def _end_is_open(
     base = [c + distance * u for c, u in zip(center, unit, strict=True)]
     first, second = _perpendicular_basis(unit)
     ring = radius - min(_END_PROBE_OFFSET, radius / 2)
-    for step in range(_END_PROBE_COUNT):
-        angle = 2 * pi * step / _END_PROBE_COUNT
-        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=True)]):
-            return False
-    return True
+    probes = [
+        [b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=True)]
+        for angle in (2 * pi * step / _END_PROBE_COUNT for step in range(_END_PROBE_COUNT))
+    ]
+    probes = [point for point in probes if inside.may_be_inside(point)]
+    if not probes:
+        return True
+    decided = None if faces_decide is None else faces_decide()
+    if decided is not None:
+        return decided
+    return not any(inside(point) for point in probes)
+
+
+def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float, float], bool | None] | None:
+    """Return a test that answers :func:`_end_is_open` from the faces that
+    meet a cylinder's end circle, or ``None`` when ``shape`` is not one solid.
+
+    The probes of :func:`_end_is_open` each cost a solid-classifier call that
+    grows with the part's face count, so a plate of 100 counterbored holes
+    took more than ten times as long to inspect as one of plain holes,
+    whose probes fall outside the plate's bounding box. The answer is
+    already fixed by the face F across the end circle: a probe sits 1e-3 mm
+    beyond the end and 1e-3 mm inside the wall, in the direction at
+    ``probe_deg`` (135 degrees) from the outward radial direction, measured
+    in the plane of the axis and the radius. Around the edge, material runs
+    from the cylinder wall, at -90 degrees, to F's tangent direction away
+    from the edge, at ``theta``; F's outward normal turned by -90 degrees
+    gives that tangent. The probe is in material when ``theta`` exceeds
+    ``probe_deg``: a cap or a shoulder inside the circle (180) closes the
+    end; a face outside it (0), a coaxial bore continuing (90), or a
+    countersink widening (below 90) leaves it open.
+
+    The returned test takes the face, the cylinder's mid-depth axis point,
+    axis, the signed axial offset of the end, and the radius (mm), and gives
+    True (open), False (closed), or ``None`` when the faces do not decide:
+    the end is not one full circle in a plane, F's tangent lies within
+    ``_END_TOPOLOGY_MARGIN_DEG`` of the probe direction, or the faces along
+    the circle disagree. One solid only: with several, a probe can land in a
+    solid that does not touch the hole.
+    """
+
+    solids = shape.solids()
+    if len(solids) != 1:
+        return None
+
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.GeomLProp import GeomLProp_SLProps
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp, TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    faces_of_edge = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(solids[0].wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of_edge)
+
+    def verdict(face: Any, center: list[float], axis: list[float], offset: float, radius: float) -> bool | None:
+        unit = _unit(axis)
+        outward = [u if offset >= 0 else -u for u in unit]
+        ring = radius - min(_END_PROBE_OFFSET, radius / 2)
+        probe_deg = degrees(atan2(_END_PROBE_OFFSET, ring - radius))
+        covered = 0.0
+        verdicts: set[bool] = set()
+        explorer = TopExp_Explorer(face.wrapped, TopAbs_EDGE)
+        while explorer.More():
+            edge = TopoDS.Edge_s(explorer.Current())
+            explorer.Next()
+            curve = BRepAdaptor_Curve(edge)
+            if curve.GetType() != GeomAbs_Circle:
+                continue  # the seam, or an end that is not a circle
+            circle = curve.Circle()
+            along = _dot([e - c for e, c in zip(vector_from(circle.Location().Coord()), center, strict=True)], unit)
+            if abs(along - offset) > _END_EDGE_TOLERANCE or abs(circle.Radius() - radius) > _END_EDGE_TOLERANCE:
+                continue  # the other end
+            covered += curve.LastParameter() - curve.FirstParameter()
+            # First/Last, not iteration: iterating an OCP list costs 0.3 ms.
+            ancestors = faces_of_edge.FindFromKey(edge)
+            if ancestors.Size() != 2:  # pragma: no cover - an edge of a valid solid bounds exactly two faces
+                return None
+            first = ancestors.First()
+            other = TopoDS.Face_s(ancestors.Last() if first.IsSame(face.wrapped) else first)
+            pcurve = BRepAdaptor_Curve2d(edge, other)
+            # The bare surface, not BRepGProp_Face: that one computes the
+            # face's parametric bounds over every wire, and the plate face
+            # around 100 holes has 101 of them.
+            surface = GeomLProp_SLProps(BRep_Tool.Surface_s(other), 1, 1e-9)
+            sign = -1.0 if other.Orientation() == TopAbs_REVERSED else 1.0
+            start, end = pcurve.FirstParameter(), pcurve.LastParameter()
+            for fraction in (0.0, 0.5, 1.0):
+                uv = pcurve.Value(start + fraction * (end - start))
+                surface.SetParameters(uv.X(), uv.Y())
+                if not surface.IsNormalDefined():  # pragma: no cover - no singular point lies on a circle of positive radius
+                    return None
+                offset_from_axis = [p - c for p, c in zip(vector_from(surface.Value().Coord()), center, strict=True)]
+                radial = _unit([d - _dot(offset_from_axis, unit) * u for d, u in zip(offset_from_axis, unit, strict=True)])
+                n = [sign * component for component in vector_from(surface.Normal().Coord())]
+                theta = degrees(atan2(-_dot(n, radial), _dot(n, outward)))
+                if theta <= -90:
+                    theta += 360
+                if abs(theta - probe_deg) <= _END_TOPOLOGY_MARGIN_DEG:
+                    return None
+                verdicts.add(theta < probe_deg)
+        if covered < 2 * pi - _FULL_TURN_TOLERANCE or len(verdicts) != 1:
+            return None
+        return verdicts.pop()
+
+    return verdict
 
 
 def _cylinder_of(face: Any) -> tuple[list[float], list[float], float] | None:
@@ -533,9 +668,10 @@ def _detected_topology_features(
     sinks: list[tuple[dict[str, Any], list[float]]] = []
     bores: list[tuple[dict[str, Any], list[list[float]]]] = []
     plane_index = 1
-    # Built once, and only when a concave cylinder needs its ends probed
+    # Built once, and only when a concave cylinder needs its ends tested
     # (ADR 0066).
-    inside: Callable[[list[float]], bool] | None = None
+    inside: _MaterialTest | None = None
+    topology: Callable[[Any, list[float], list[float], float, float], bool | None] | None = None
 
     for face in shape.faces():
         geom_type = str(getattr(face, "geom_type", ""))
@@ -590,9 +726,18 @@ def _detected_topology_features(
             through = False
             if not convex:
                 if inside is None:
-                    inside = _material_test(shape)
+                    inside = _MaterialTest(shape)
+                    topology = _end_topology(shape)
                 through = all(
-                    _end_is_open(inside, center, axis, sense * extent / 2, radius) for sense in (1.0, -1.0)
+                    _end_is_open(
+                        inside,
+                        center,
+                        axis,
+                        sense * extent / 2,
+                        radius,
+                        None if topology is None else partial(topology, face, center, axis, sense * extent / 2, radius),
+                    )
+                    for sense in (1.0, -1.0)
                 )
             feature: dict[str, Any] = {
                 "kind": "cylindrical_boss" if convex else "cylindrical_hole",
