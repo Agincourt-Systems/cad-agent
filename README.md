@@ -230,7 +230,10 @@ authoritative artifact index.
 
 `spatial.json` merges published features with features detected from each
 part's STEP export (`detected: true`): planar datums, slots, and full
-cylinders and cones. A full cylinder carries `convex` (ADR 0066):
+cylinders and cones. A `slot` is an obround through slot found from its two
+half-cylinder ends in any pose, with `center`, `axis` (its length direction),
+`width`, and `length` (overall, end to end), in mm. A full cylinder carries
+`convex` (ADR 0066):
 
 - `cylindrical_boss` (`convex: true`): material inside the surface, with
   `height` (axial length, mm) and `through: false`.

@@ -742,11 +742,70 @@ def _bend_arc_flags(partial_cylinders: list[dict[str, Any]], bend_radii: list[fl
     return flags
 
 
+def _opposed_ends(left: dict[str, Any], right: dict[str, Any]) -> list[float] | None:
+    """Unit vector from ``left``'s axis line to ``right``'s, across the axis,
+    when the two partial cylinders are concave and bulge away from each other
+    along it, as the two ends of one obround slot do; otherwise ``None``.
+
+    Radius and alignment alone pair the wrong faces: the ends of two
+    different slots, the two arcs of a hole split by a slit (concentric),
+    and two rounded corners of a plate (convex: a slot end is surrounded by
+    material). A slot end's arc midpoint (its ``center``) lies one radius
+    beyond its axis, away from the other end; half a radius is far above
+    round-off and below any arc that is not turned away.
+    """
+
+    if left["convex"] or right["convex"]:
+        return None
+    unit = _unit(left["axis"])
+    delta = [r - lf for r, lf in zip(right["axis_pos"], left["axis_pos"], strict=True)]
+    along = _dot(delta, unit)
+    across = [d - along * u for d, u in zip(delta, unit, strict=True)]
+    if sqrt(_dot(across, across)) <= 1e-4:
+        return None  # concentric: one feature's faces, not two ends
+    direction = _unit(across)
+
+    def bulge(end: dict[str, Any]) -> float:
+        return _dot([c - p for c, p in zip(end["center"], end["axis_pos"], strict=True)], direction)
+
+    if bulge(left) > -left["radius"] / 2 or bulge(right) < right["radius"] / 2:
+        return None
+    return direction
+
+
 def _slot_features(partial_cylinders: list[dict[str, Any]], label: str) -> list[dict[str, Any]]:
-    """Detect simple obround slots from paired partial cylindrical end faces."""
+    """Detect simple obround through slots from pairs of partial cylindrical
+    end faces (``partial_cylinders`` as built by
+    :func:`_detected_topology_features`).
+
+    A slot record has ``center`` (midpoint of the two ends' arc midpoints),
+    ``axis`` (unit elongation direction, from the first end in face order to
+    the second), ``width`` (twice the end radius), and ``length`` (between
+    the two arc midpoints along ``axis``, so end to end overall), in mm.
+
+    Pairs whose elongation lies along X, Y, or Z are found first, measured
+    in world coordinates, so their records do not depend on this function's
+    general path. The ends left over are then paired in any pose: parallel
+    axes, equal radii, arc midpoints level across the elongation, and the
+    arcs turned away from each other (:func:`_opposed_ends`, which both
+    passes require).
+    """
 
     slots: list[dict[str, Any]] = []
     used: set[int] = set()
+
+    def record(left: dict[str, Any], right: dict[str, Any], axis: list[float], length: float) -> dict[str, Any]:
+        return {
+            "kind": "slot",
+            "source_object": f"obj.{label}",
+            "center": [(left["center"][index] + right["center"][index]) / 2 for index in range(3)],
+            "axis": axis,
+            "width": left["radius"] * 2,
+            "length": length,
+            "through": True,
+            "detected": True,
+        }
+
     for left_index, left in enumerate(partial_cylinders):
         if left_index in used:
             continue
@@ -763,26 +822,39 @@ def _slot_features(partial_cylinders: list[dict[str, Any]], label: str) -> list[
             stable_axes = [axis for axis in range(3) if axis not in {left["axis_index"], slot_axis}]
             if any(not _is_close(left["center"][axis], right["center"][axis], 1e-4) for axis in stable_axes):
                 continue
+            if _opposed_ends(left, right) is None:
+                continue
 
-            length = abs(delta[slot_axis])
-            slots.append(
-                {
-                    "kind": "slot",
-                    "source_object": f"obj.{label}",
-                    "center": [
-                        (left["center"][axis] + right["center"][axis]) / 2
-                        for axis in range(3)
-                    ],
-                    "axis": [
-                        1.0 if axis == slot_axis and delta[axis] >= 0 else -1.0 if axis == slot_axis else 0.0
-                        for axis in range(3)
-                    ],
-                    "width": left["radius"] * 2,
-                    "length": length,
-                    "through": True,
-                    "detected": True,
-                }
-            )
+            principal = [
+                1.0 if axis == slot_axis and delta[axis] >= 0 else -1.0 if axis == slot_axis else 0.0 for axis in range(3)
+            ]
+            slots.append(record(left, right, principal, abs(delta[slot_axis])))
+            used.update({left_index, right_index})
+            break
+
+    for left_index, left in enumerate(partial_cylinders):
+        if left_index in used:
+            continue
+        for right_index, right in enumerate(partial_cylinders[left_index + 1 :], start=left_index + 1):
+            if right_index in used:
+                continue
+            if not _is_close(left["radius"], right["radius"], 1e-4) or not left["through"] or not right["through"]:
+                continue
+            if not _axes_parallel(left["axis"], right["axis"]):
+                continue
+            direction = _opposed_ends(left, right)
+            if direction is None:
+                continue
+            delta = [r - lf for r, lf in zip(right["center"], left["center"], strict=True)]
+            unit = _unit(left["axis"])
+            level = [
+                unit[1] * direction[2] - unit[2] * direction[1],
+                unit[2] * direction[0] - unit[0] * direction[2],
+                unit[0] * direction[1] - unit[1] * direction[0],
+            ]
+            if abs(_dot(delta, level)) > 1e-4:
+                continue
+            slots.append(record(left, right, direction, abs(_dot(delta, direction))))
             used.update({left_index, right_index})
             break
 
