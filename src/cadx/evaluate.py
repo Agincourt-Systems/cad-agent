@@ -1714,7 +1714,7 @@ def _validate_check(check: Any, nested: bool = False) -> str | None:
     return "; ".join(problems) if problems else None
 
 
-def _load_checks(requirements_path: Path) -> list[Any]:
+def load_checks(requirements_path: Path) -> list[Any]:
     """Load a requirements file and return its checks (ADR 0069).
 
     Raises :class:`RequirementsFileError` naming the path and every problem
@@ -1910,14 +1910,14 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
     aggregate verdicts without rewriting ``checks.json`` (which ``evaluate``
     owns).
 
-    Raises :class:`RequirementsFileError` for a file :func:`_load_checks`
+    Raises :class:`RequirementsFileError` for a file :func:`load_checks`
     rejects, or one with no ``parametric`` check: a sweep that ran nothing
     must not pass (ADR 0069).
     """
 
     parametric = [
         (position, check)
-        for position, check in enumerate(_load_checks(requirements_path))
+        for position, check in enumerate(load_checks(requirements_path))
         if isinstance(check, dict) and check.get("type") == "parametric"
     ]
     if not parametric:
@@ -1935,11 +1935,11 @@ def evaluate_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) 
     """Evaluate ``requirements.yaml`` against a run's spatial facts.
 
     Raises :class:`RequirementsFileError` (a ``ValueError``) before anything
-    is written when :func:`_load_checks` rejects the file (ADR 0069).
+    is written when :func:`load_checks` rejects the file (ADR 0069).
     """
 
     spatial = read_json(run_dir / "spatial.json")
-    checks = _load_checks(requirements_path)
+    checks = load_checks(requirements_path)
     results = [_evaluate_check(spatial, check, run_dir, timeout, position) for position, check in enumerate(checks)]
     failed = [result["id"] for result in results if result["status"] != "pass"]
 

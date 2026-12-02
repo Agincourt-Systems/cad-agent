@@ -302,6 +302,12 @@ def test_loop_forwards_timeout_to_evaluate(tmp_path, monkeypatch):
     monkeypatch.setattr(loop, "run_design", fake_run_design)
     monkeypatch.setattr(loop, "render_run", fake_render_run)
     monkeypatch.setattr(loop, "evaluate_run", fake_evaluate_run)
+    # The loop checks its input files before the first run (ADR 0069), so the
+    # stubbed stages still need a design and a requirements file to exist.
+    (tmp_path / "design.py").write_text("def build(params):\n    pass\n", encoding="utf-8")
+    (tmp_path / "requirements.yaml").write_text(
+        "checks:\n  - {id: a, type: dimension, target: obj.a.bbox.size.x, equals: 1}\n", encoding="utf-8"
+    )
 
     result = loop.loop_until_done(
         tmp_path / "design.py",

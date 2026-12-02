@@ -183,12 +183,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0 if payload["status"] == "ok" else 1
     if args.command in ("evaluate", "sweep"):
         evaluator = evaluate_run if args.command == "evaluate" else sweep_run
-        try:
-            payload = evaluator(args.run_dir, args.requirements, args.timeout_seconds)
-        except RequirementsFileError as exc:
-            # An input error (ADR 0069): the message names the file, so no traceback.
-            _print({"status": "error", "message": str(exc)})
-            return 1
+        payload = evaluator(args.run_dir, args.requirements, args.timeout_seconds)
         _print(payload)
         return 0 if payload["status"] == "pass" else 1
     if args.command == "compare":
@@ -268,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
-    except (ParamsFileError, DesignFileError) as exc:
+    except (ParamsFileError, DesignFileError, RequirementsFileError) as exc:
         # An input error, not a bug: the message names the file, so no traceback.
         _print({"status": "error", "message": str(exc)})
         return 1

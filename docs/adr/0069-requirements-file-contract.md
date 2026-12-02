@@ -191,3 +191,25 @@ Against the success criteria:
 Failure criteria: none triggered. No requirements file in the repository
 defines zero checks or a top-level key outside the table, and no existing
 test assertion changed.
+
+### Addendum (coordinator, at merge): the loop checks the file up front
+
+The follow-up named above is done on `claude/adr-0069-loop-requirements-preflight`.
+`evaluate.load_checks` is public (it was `_load_checks`). `loop.loop_until_done`
+calls `runner.check_design_file` and then `load_checks` before the first run,
+and `cli.main` reports `RequirementsFileError` the way it reports
+`ParamsFileError`. `cadx loop` with a requirements file that is missing,
+empty, check-free, not a mapping, unparsable, or has an unknown top-level key
+now exits 1 with the named JSON error, nothing on stderr, no run directory,
+and no `loop.json` (`tests/test_loop_requirements_preflight.py`, 7 tests, 6
+failed first). The design is checked first so a missing design stays the
+error reported when both files are missing. The handler-level `try` in the
+`evaluate` and `sweep` commands was removed because `cli.main` covers it.
+
+Merging this ADR with ADR 0074 changed two assertions in
+`tests/test_loop_input_failure.py`: the error type of a requirements file
+deleted in mid-loop is `RequirementsFileError`, not `FileNotFoundError`, and
+a missing requirements file on iteration 1 raises `RequirementsFileError`
+with no run directory. `tests/test_graceful_evaluation.py::test_loop_forwards_timeout_to_evaluate`
+stubs every loop stage, so it now writes the two input files the preflight
+reads.

@@ -123,7 +123,7 @@ subcommand prints `{"status": "error", "message": ...}`.
 | `run` | run `status` is `ok` | the run failed (`error`, `timeout`), the design file is missing, or the params file is missing or malformed |
 | `evaluate` | every check passed | at least one check failed, or an error stopped the command (including a requirements file that is missing or defines no checks) |
 | `sweep` | every parametric set passed | at least one set failed, the requirements file has no `parametric` check, or an error |
-| `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
+| `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, an input file (design, params, requirements) is missing or malformed, or an error |
 | `publish` | the run was published | the hub rejected it, or an error |
 
 Exit 2 means the command could not start: an argparse usage error, an invalid
@@ -151,7 +151,10 @@ holds the error and traceback of a failed run), `CADX_EVALUATION_STATUS`
   `CADX_DIAGNOSTICS_PATH` file beside `loop.json`
   (`loop.iteration-N.input-error.json`, shaped like `diagnostics.json`), and
   `CADX_LAST_RUN_DIR` is empty when no run directory was created. On
-  iteration 1 the same file is a CLI error, as for `cadx run`.
+  iteration 1 the same file is a CLI error, as for `cadx run`. The design
+  and requirements files are checked before the first run, so a missing
+  design, or a requirements file that is missing or defines no checks,
+  creates no run directory.
 - A render error is recorded as a `render_failed` entry in the iteration's
   `warnings` and the evaluation still runs.
 - `--agent-timeout-seconds` (default 1800, 0 disables) limits each agent

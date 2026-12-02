@@ -13,10 +13,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from cadx.evaluate import evaluate_run
+from cadx.evaluate import evaluate_run, load_checks
 from cadx.files import ParamsFileError, write_json
 from cadx.renderer import render_run
-from cadx.runner import DesignFileError, run_design
+from cadx.runner import DesignFileError, check_design_file, run_design
 
 
 DEFAULT_AGENT_TIMEOUT_SECONDS = 1800.0
@@ -161,9 +161,11 @@ def loop_until_done(
     ``params_required`` is True when the user named ``params`` explicitly.
     On the first iteration a missing or malformed params file raises
     :class:`cadx.files.ParamsFileError`, a missing design file raises
-    :class:`cadx.runner.DesignFileError` (ADR 0061), and a bad requirements
-    file raises what ``evaluate_run`` raises. From the second iteration on,
-    the same errors are failed iterations handed to the agent (ADR 0074).
+    :class:`cadx.runner.DesignFileError` (ADR 0061). A requirements file that
+    is missing or defines no checks raises
+    :class:`cadx.files.RequirementsFileError` before the first run, so no run
+    directory is created (ADR 0069). From the second iteration on, the same
+    errors are failed iterations handed to the agent (ADR 0074).
     ``agent_timeout_seconds`` bounds each agent call (0: no limit).
 
     Returns ``status`` ``pass`` only after a passing evaluation. Otherwise:
@@ -172,6 +174,12 @@ def loop_until_done(
     an input error), ``error``/``agent_failed``, or ``error``/``agent_timeout``
     (ADR 0062).
     """
+
+    # A loop that cannot evaluate must not spend a run and a render first. The
+    # design is checked before the requirements so a missing design is the
+    # error reported, as it is for ``cadx run``.
+    check_design_file(source)
+    load_checks(requirements)
 
     iterations: list[dict[str, Any]] = []
     record: dict[str, Any] = {

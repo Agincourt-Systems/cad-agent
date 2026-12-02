@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from cadx.files import ParamsFileError
+from cadx.files import ParamsFileError, RequirementsFileError
 from cadx.loop import loop_until_done
 
 
@@ -176,14 +176,14 @@ def test_agent_repairs_a_requirements_file_it_deleted(project):
     # A requirements error follows a real run, whose directory the agent gets.
     assert second["CADX_LAST_RUN_DIR"].endswith("0002")
     error = second["diagnostics"]["errors"][0]
-    assert error["type"] == "FileNotFoundError"
+    assert error["type"] == "RequirementsFileError"  # ADR 0069 names it
     assert "requirements.yaml" in error["message"]
 
     record = json.loads((project / "artifacts/loop.json").read_text())
     broken = record["iterations"][1]
     assert broken["run"]["status"] == "ok"
     assert broken["evaluation"]["status"] == "error"
-    assert broken["input_error"]["type"] == "FileNotFoundError"
+    assert broken["input_error"]["type"] == "RequirementsFileError"
 
 
 def test_a_requirements_value_error_is_caught_by_base_class(project, monkeypatch):
@@ -231,8 +231,12 @@ def test_first_iteration_bad_params_still_raises_with_no_run_directory(project):
 def test_first_iteration_missing_requirements_still_raises(project):
     (project / "requirements.yaml").unlink()
 
-    with pytest.raises(FileNotFoundError):
+    # ADR 0069: the named error, raised before the first run allocates a
+    # directory (the loop checks the requirements file up front).
+    with pytest.raises(RequirementsFileError, match="requirements.yaml"):
         _loop(project, "true")
+
+    assert not (project / "artifacts" / "runs").exists()
 
 
 # --- decisions 3 and 4: no agent, or the last iteration ------------------------
