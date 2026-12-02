@@ -22,6 +22,7 @@ hand-modelled bent part needs its bends published with ``publish_feature``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from itertools import pairwise
 from math import sqrt
 from typing import Any
@@ -57,6 +58,9 @@ DEFAULT_FACTORS = {
 # so it is not among them; a blind hole is a ``cylindrical_hole`` (ADR 0066).
 _HOLE = "cylindrical_hole"
 _EDGE_KINDS = {_HOLE, "slot"}
+# A countersink or bore chamfer (ADR 0073); never measured itself, it only
+# widens the bore its ``countersink_of`` names (ADR 0079).
+_COUNTERSINK = "conical_hole"
 
 
 def _owning_object(index: dict[str, dict[str, Any]], feature: dict[str, Any]) -> dict[str, Any] | None:
@@ -236,8 +240,62 @@ def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | N
     return distance - _half_extent(feature_a) - _half_extent(feature_b)
 
 
-def _violation(rule: str, features: list[str], observed: float, limit: float) -> dict[str, Any]:
-    return {"rule": rule, "features": features, "observed": observed, "limit": limit}
+def _countersinks(features: list[Any]) -> dict[str, dict[str, Any]]:
+    """The widest countersink of each bore, keyed by the bore's id (ADR 0079).
+
+    ``features`` is every feature of ``spatial.json``, not the check's
+    selection: the cone belongs to the hole's geometry even when a ``kind``
+    filter or ``exclude_detected`` leaves it unselected. A cone without
+    ``diameter_major`` is skipped.
+    """
+
+    widest: dict[str, dict[str, Any]] = {}
+    for feature in features:
+        if feature.get("kind") != _COUNTERSINK:
+            continue
+        bore_id = feature.get("countersink_of")
+        if not isinstance(bore_id, str) or feature.get("diameter_major") is None:
+            continue
+        current = widest.get(bore_id)
+        if current is None or float(feature["diameter_major"]) > float(current["diameter_major"]):
+            widest[bore_id] = feature
+    return widest
+
+
+def _at_surface(
+    feature: dict[str, Any], countersinks: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The feature as ``hole_to_edge`` and ``min_web`` measure it (ADR 0079).
+
+    Returns ``(measured, note)``. For a ``cylindrical_hole`` with a countersink
+    wider than its bore, ``measured`` is a copy whose ``diameter`` is the
+    countersink's ``diameter_major`` (mm) and ``note`` is the
+    ``{"feature", "countersink", "diameter"}`` entry for the violation's
+    ``countersinks`` list. Otherwise the feature itself and ``None``.
+    """
+
+    bore_id = feature.get("id")
+    if feature.get("kind") != _HOLE or feature.get("diameter") is None or not isinstance(bore_id, str):
+        return feature, None
+    cone = countersinks.get(bore_id)
+    if cone is None:
+        return feature, None
+    major = float(cone["diameter_major"])
+    if major <= float(feature["diameter"]):
+        return feature, None
+    note = {"feature": bore_id, "countersink": cone.get("id"), "diameter": major}
+    return {**feature, "diameter": major}, note
+
+
+def _violation(
+    rule: str, features: list[str], observed: float, limit: float, notes: Sequence[dict[str, Any] | None] = ()
+) -> dict[str, Any]:
+    record: dict[str, Any] = {"rule": rule, "features": features, "observed": observed, "limit": limit}
+    countersinks = [note for note in notes if note is not None]
+    if countersinks:
+        # Only when a countersink was used, so other violations keep their keys.
+        record["countersinks"] = countersinks
+    return record
 
 
 def _rule_min_size(rule, features, index, check, kind, prop):
@@ -256,7 +314,7 @@ def _rule_min_size(rule, features, index, check, kind, prop):
     return violations
 
 
-def _rule_hole_to_edge(rule, features, index, check):
+def _rule_hole_to_edge(rule, features, index, check, countersinks):
     """A hole/slot closer to an edge than the limit.
 
     Default frame: the owning object's bounding box (the folded solid for a
@@ -273,6 +331,9 @@ def _rule_hole_to_edge(rule, features, index, check):
     whose object offers no extents at all (a plain part in the same check) falls
     back to the object-bbox measurement — for a flat plate the bbox IS the
     blank, so a mixed sheet/plain check stays coherent.
+
+    ADR 0079: a countersunk hole is measured at its countersink's
+    ``diameter_major`` in either frame.
     """
 
     check_length = check.get("blank_length")
@@ -284,6 +345,7 @@ def _rule_hole_to_edge(rule, features, index, check):
         if feature.get("kind") not in _EDGE_KINDS:
             continue
         obj = _owning_object(index, feature)
+        measured, note = _at_surface(feature, countersinks)
         blank_length = blank_width = None
         if flat_frame:
             sheet = _sheet_meta(obj)
@@ -292,21 +354,24 @@ def _rule_hole_to_edge(rule, features, index, check):
         if blank_length is not None and blank_width is not None:
             # Flat-frame clearance needs no folded bbox; thickness still resolves
             # from the check (explicit), the sheet metadata, or the owning object.
-            clearance = _flat_edge_clearance(feature, float(blank_length), float(blank_width))
+            clearance = _flat_edge_clearance(measured, float(blank_length), float(blank_width))
         else:
             if obj is None:
                 continue
-            clearance = _edge_clearance(feature, obj)
+            clearance = _edge_clearance(measured, obj)
         limit = _limit(rule, _resolve_thickness(check, obj))
         if clearance is None or limit is None:
             continue
         if clearance < limit:
-            violations.append(_violation(rule["rule"], [feature["id"]], clearance, limit))
+            violations.append(_violation(rule["rule"], [feature["id"]], clearance, limit, [note]))
     return violations
 
 
-def _rule_min_web(rule, features, index, check):
-    """Two features on the same object whose edges are closer than the limit."""
+def _rule_min_web(rule, features, index, check, countersinks):
+    """Two features on the same object whose edges are closer than the limit.
+
+    A countersunk hole's edge is its countersink's surface edge (ADR 0079).
+    """
 
     relevant = [feature for feature in features if feature.get("kind") in _EDGE_KINDS]
     violations = []
@@ -318,12 +383,15 @@ def _rule_min_web(rule, features, index, check):
             # features (None == None) are not necessarily on the same part.
             if source_a is None or source_a != feature_b.get("source_object"):
                 continue
-            gap = _pair_gap(feature_a, feature_b)
+            measured_a, note_a = _at_surface(feature_a, countersinks)
+            measured_b, note_b = _at_surface(feature_b, countersinks)
+            gap = _pair_gap(measured_a, measured_b)
             limit = _limit(rule, _resolve_thickness(check, _owning_object(index, feature_a)))
             if gap is None or limit is None:
                 continue
             if gap < limit:
-                violations.append(_violation(rule["rule"], [feature_a["id"], feature_b["id"]], gap, limit))
+                ids = [feature_a["id"], feature_b["id"]]
+                violations.append(_violation(rule["rule"], ids, gap, limit, [note_a, note_b]))
     return violations
 
 
@@ -352,7 +420,7 @@ def _bend_position(feature: dict[str, Any]) -> float | None:
     return None
 
 
-def _rule_min_flange(rule, features, index, check):
+def _rule_min_flange(rule, features, index, check, countersinks):
     """Every flange along a bent strip must be long enough to form (D-022).
 
     A flange is the strip of blank between two consecutive *boundaries* measured
@@ -426,7 +494,7 @@ def _rule_min_flange(rule, features, index, check):
     return violations
 
 
-def _rule_min_bend_radius(rule, features, index, check):
+def _rule_min_bend_radius(rule, features, index, check, countersinks):
     """An explicitly published bend feature with an inside radius below the limit.
 
     The limit defaults to ``1.0 * thickness`` (``DEFAULT_FACTORS``), a conservative
@@ -450,7 +518,7 @@ def _rule_min_bend_radius(rule, features, index, check):
     return violations
 
 
-def _rule_hole_to_bend(rule, features, index, check):
+def _rule_hole_to_bend(rule, features, index, check, countersinks):
     """A hole too close to a bend line on the same object.
 
     Operates on explicitly published ``bend`` features that carry a 2D ``line``
@@ -478,11 +546,14 @@ def _rule_hole_to_bend(rule, features, index, check):
     return violations
 
 
+# Each rule is called as ``(rule entry, selected features, objects by label,
+# check, countersinks by bore id)`` and returns its violations. Only
+# ``hole_to_edge`` and ``min_web`` read the countersinks (ADR 0079).
 RULES = {
-    "min_hole_diameter": lambda rule, features, index, check: _rule_min_size(
+    "min_hole_diameter": lambda rule, features, index, check, countersinks: _rule_min_size(
         rule, features, index, check, _HOLE, "diameter"
     ),
-    "min_slot_width": lambda rule, features, index, check: _rule_min_size(
+    "min_slot_width": lambda rule, features, index, check, countersinks: _rule_min_size(
         rule, features, index, check, "slot", "width"
     ),
     "hole_to_edge": _rule_hole_to_edge,
@@ -516,12 +587,14 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     """
 
     index = object_index(spatial)
+    features = spatial_list(spatial, "features")
+    countersinks = _countersinks(features)
     object_filter = check.get("object")
     kind_filter = check.get("kind")
     exclude_detected = bool(check.get("exclude_detected"))
     selected = [
         feature
-        for feature in spatial_list(spatial, "features")
+        for feature in features
         if (object_filter is None or feature.get("source_object") == object_filter)
         and (kind_filter is None or feature.get("kind") == kind_filter)
         and not (exclude_detected and feature.get("detected"))
@@ -552,7 +625,7 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
             unknown.append(name if name is not None else rule)
             continue
         severity = rule.get("severity", "fail")
-        for found in evaluator(rule, selected, index, check):
+        for found in evaluator(rule, selected, index, check, countersinks):
             found["severity"] = severity
             (warnings if severity == "warn" else violations).append(found)
 

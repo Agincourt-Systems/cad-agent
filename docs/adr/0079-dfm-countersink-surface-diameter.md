@@ -119,4 +119,40 @@ distorts when the part is cut or loaded, and a check that passes it is wrong.
 
 ## After Action Report
 
-To be completed when the implementation lands.
+Red: 15 new tests in `tests/test_dfm_countersink.py` (14 kernel-free, 1
+kernel). Against `dfm.py` before the change, 8 failed: the brief's example in
+the object and flat frames, the widest-of-two case, both selection scopes
+(`kind` filter, `exclude_detected`), both countersunk `min_web` cases, and
+the kernel run (it passed the check at 3 mm). The 7 that passed pin behavior
+that must not change: a plain hole's clearance and record, a plain pair's
+web, a cone that does not widen its bore (two cases), the single report and
+the bore-less cone, `min_hole_diameter`, and `hole_to_bend`.
+
+Against the success criteria:
+
+- Example: met. The 4 mm bore with an 8 mm countersink 5 mm from the edge
+  reports `observed` 1.0 (was 3.0) and
+  `countersinks: [{"feature": "feat.bore", "countersink": "feat.sink", "diameter": 8.0}]`,
+  in the bounding-box frame and in the `frame: flat` frame.
+- `min_web`: met. Two countersunk bores 10 mm apart report a 2 mm web (was
+  6) naming both countersinks; a countersunk bore next to a plain one
+  reports 4 mm naming one.
+- Selection scopes: met for `kind: cylindrical_hole` and
+  `exclude_detected: true`.
+- `min_hole_diameter` reports the 4 mm bore; `hole_to_bend` keeps the bore
+  radius.
+- Kernel seam: met. A real 40 x 40 x 10 plate with a 4 mm hole countersunk
+  to 8 mm, axis 5 mm from an edge, run through `cadx run` and
+  `cadx evaluate`, fails `hole_to_edge` with `observed` 1.0 and names the
+  detected bore and cone.
+- Existing tests: no assertion changed. The DFM, conical-feature, render,
+  BOM, manufacturability, sheet-DFM-frame, sheet-blank and detected-dedup
+  files pass (kernel tests included), as do the fast suite, ruff, and mypy.
+
+Failure criteria: none triggered. The plain-hole tests compare the whole
+violation record, so a changed distance or an added key would fail them. A
+countersunk hole gives one `hole_to_edge` violation, as the bore.
+
+Implementation note: every rule now receives the countersink map as a fifth
+argument (`dfm.RULES`); only the two rules above read it. The map is built
+once per check from all features.

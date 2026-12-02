@@ -228,10 +228,11 @@ A full conical face (a countersink, a chamfered bore or boss, a taper) is a
 `diameter_minor` (0 when the cone reaches its apex), `included_angle_deg` (the
 full apex angle, so a standard countersink reads 82 or 90), `center` (on the
 axis, mid-extent), and `axis` (from the narrow end toward the wide end). It has
-no `diameter`, so hole rules and `cadx bom` hole counts do not see it. A
-conical hole whose narrow end meets a coaxial `cylindrical_hole` of the same
-diameter names that hole in `countersink_of` (the publication's id when a
-publication absorbed the detected hole).
+no `diameter`, so hole rules and `cadx bom` hole counts do not count it as a
+hole. A conical hole whose narrow end meets a coaxial `cylindrical_hole` of
+the same diameter names that hole in `countersink_of` (the publication's id
+when a publication absorbed the detected hole); `hole_to_edge` and `min_web`
+then measure that hole at the countersink's `diameter_major` (ADR 0079).
 
 Detected ids are `feat.auto_<label>_<kind>_<n>`, numbered per kind. When a
 detection confirms a publication, the publication keeps its id and every value
@@ -362,6 +363,14 @@ error at its first evaluation (exit 1, with a traceback on stderr).
   The hole rules (`min_hole_diameter`, `hole_to_edge`, `min_web`,
   `hole_to_bend`) measure `cylindrical_hole` features, blind holes included;
   a `cylindrical_boss` is not a hole and is not measured.
+  - A countersunk hole (a `conical_hole` whose `countersink_of` names the
+    bore) is measured by `hole_to_edge` and `min_web` at the widest
+    countersink's `diameter_major`, where the material ends at the surface,
+    even when the check's `kind` or `exclude_detected` leaves the cone
+    unselected (ADR 0079). Such a violation adds `countersinks`, a list of
+    `{feature, countersink, diameter}` (bore id, cone id, mm); `features`
+    still names the bore. `min_hole_diameter` and `hole_to_bend` keep the
+    bore diameter, and a cone with no bore is not a hole.
   - `min_bend_radius` defaults to a **conservative** `1.0 * thickness` floor. A
     fab house often forms tighter than that generic floor (e.g. SendCutSend
     verifies a 0.81 mm inside radius on 2.29 mm 5052, ~0.35 t). A design working
