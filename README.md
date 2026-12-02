@@ -144,6 +144,16 @@ there is no `spatial.json` to read), and `spatial.json` for `evaluate` and
 `publish` names a missing `diagnostics.json` itself, and a `parametric`
 check fails alone when the run has no `source_snapshot.py`.
 
+A JSON artifact that exists but is not a JSON object (`spatial.json`,
+`diagnostics.json`, `checks.json`, `bom.json` truncated by a killed run,
+empty, not UTF-8, or hand-edited to a list) stops the command that reads it
+with a message that starts with the file's path and gives the reason (`PATH
+is not valid JSON: Expecting value: line 1 column 14 (char 13)`, `PATH is
+malformed: the top level is a list, not an object`), exit 1, no traceback.
+`compare` reports it with exit 2, like its other input errors. A `bend` check
+with a corrupt `bends.json`, and an `interference` or exact `clearance` check
+with a corrupt `diagnostics.json`, fail or fall back alone with that message.
+
 Exit 2 means the command could not start: an argparse usage error, an invalid
 option value (`shots --views`/`--light`, `publish` without exactly one of
 `--project`/`--project-id`), or a missing optional dependency (`publish`

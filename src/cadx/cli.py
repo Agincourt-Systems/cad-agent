@@ -17,7 +17,14 @@ from typing import Any
 from cadx.bom import build_bom
 from cadx.compare import compare_runs
 from cadx.evaluate import evaluate_run, sweep_run
-from cadx.files import ParamsFileError, RequirementsFileError, RunDirectoryError, check_run_dir, init_project
+from cadx.files import (
+    ArtifactFileError,
+    ParamsFileError,
+    RequirementsFileError,
+    RunDirectoryError,
+    check_run_dir,
+    init_project,
+)
 from cadx.inspector import inspect_run
 from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
 from cadx.renderer import render_run, render_shots
@@ -219,6 +226,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         views = [name.strip() for name in args.views.split(",") if name.strip()] if args.views else None
         try:
             payload = render_shots(args.run_dir, views=views, out_dir=args.out, light=args.light)
+        except ArtifactFileError:
+            # A corrupt diagnostics.json is a run-directory error (exit 1),
+            # like a missing one, not an invalid option value.
+            raise
         except ValueError as exc:
             _print({"status": "error", "message": str(exc)})
             return 2
@@ -291,8 +302,10 @@ def main(argv: list[str] | None = None) -> int:
 
     The CLI's contract is one JSON object on stdout per subcommand so machine
     callers never scrape human-oriented logs (deficiency D-010). The named
-    input errors (a params, design, or requirements file, a run directory, or
-    a malformed list in ``spatial.json``) become a JSON error with exit 1 and no traceback. Any other exception that
+    input errors (a params, design, or requirements file, a run directory, a
+    JSON artifact that is not a JSON object, or a malformed list in
+    ``spatial.json``) become a JSON error with exit 1 and no traceback;
+    ``compare`` reports its own input errors with exit 2. Any other exception that
     escapes a subcommand is a defect: it is also turned into a JSON error
     object on stdout, matching the ``{"status": "error", "message": ...}``
     shape the ``shots`` and ``publish`` branches already use, but its
@@ -306,7 +319,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
-    except (ParamsFileError, DesignFileError, RequirementsFileError, RunDirectoryError, SpatialFactsError) as exc:
+    except (
+        ParamsFileError,
+        DesignFileError,
+        RequirementsFileError,
+        RunDirectoryError,
+        ArtifactFileError,
+        SpatialFactsError,
+    ) as exc:
         # An input error, not a bug: the message names the file, so no traceback.
         _print({"status": "error", "message": str(exc)})
         return 1

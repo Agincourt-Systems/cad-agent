@@ -72,10 +72,48 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def read_json(path: Path) -> dict[str, Any]:
-    """Read a JSON object from disk."""
+class ArtifactFileError(ValueError):
+    """A JSON artifact exists but is not a JSON object (truncated, empty, edited).
 
-    return json.loads(path.read_text(encoding="utf-8"))
+    An input error, like :class:`RunDirectoryError`: the CLI reports it as a
+    JSON error without a traceback. A missing file is not this error.
+    """
+
+
+def _json_type_name(value: Any) -> str:
+    """The JSON name of a parsed top-level value, for error messages."""
+
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    return "a string" if isinstance(value, str) else "a list"
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    """Read the JSON object stored at ``path``.
+
+    Raises ``FileNotFoundError`` when the file does not exist, and
+    :class:`ArtifactFileError`, whose message starts with ``path``, when the
+    file is not UTF-8, is empty, does not parse (the decoder's line and
+    column are kept), or holds a top-level value other than an object.
+    """
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ArtifactFileError(f"{path} is not UTF-8 text: {exc}") from exc
+    if not text.strip():
+        raise ArtifactFileError(f"{path} is not valid JSON: the file is empty")
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ArtifactFileError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ArtifactFileError(f"{path} is malformed: the top level is {_json_type_name(payload)}, not an object")
+    return payload
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
