@@ -54,6 +54,13 @@ BAD_VECTORS = [
     ([0, 0, NAN], "not finite"),
 ]
 BAD_IDS = ["short", "long", "bool", "strings", "string", "inf", "nan"]
+# ADR 0084: a non-finite component no longer reaches these sites. It fails
+# requirement validation, and a spatial.json holding one is rejected when
+# read; the tests at the end of this file cover both.
+BAD_VECTORS, BAD_IDS = (
+    [case for case, case_id in zip(BAD_VECTORS, BAD_IDS, strict=True) if case_id not in ("inf", "nan")],
+    [case_id for case_id in BAD_IDS if case_id not in ("inf", "nan")],
+)
 # Requirement validation (ADR 0060) already rejects a check value that is not
 # a list, so the check-side sites see only list-shaped bad vectors.
 BAD_LISTS = [case for case, case_id in zip(BAD_VECTORS, BAD_IDS, strict=True) if case_id != "string"]
@@ -214,3 +221,49 @@ def test_valid_bbox_records_are_unchanged(tmp_path, capsys):
     assert records["gap"]["observed"] == 5.0
     assert records["hit"]["status"] == "pass"
     assert records["hit"]["pairs"] == []
+
+
+# --- non-finite components (ADR 0084) ----------------------------------------
+
+
+NON_FINITE = [([0, INF, 0], "[1]", "inf", "Infinity"), ([0, 0, NAN], "[2]", "nan", "NaN")]
+
+
+@pytest.mark.parametrize(("vector", "index", "value", "token"), NON_FINITE, ids=["inf", "nan"])
+def test_non_finite_check_vector_fails_validation(tmp_path, capsys, vector, index, value, token):
+    checks = [
+        {"id": "exp", "type": "center_of_mass", "expected": vector, "tolerance": 100},
+        {"id": "reg", "type": "center_of_mass", "region": {"min": vector, "max": [10, 10, 10]}},
+    ]
+    records = _evaluate(tmp_path, COM_SPATIAL, checks, capsys)
+    assert f"key 'expected'{index} must be a finite number; got {value}" in records["exp"]["error"]
+    assert f"region: key 'min'{index} must be a finite number; got {value}" in records["reg"]["error"]
+
+
+SPATIAL_SITES = {
+    "assembly": (lambda v: {"objects": [], "assembly": {"center_of_mass": v}}, "assembly.center_of_mass"),
+    "object": (
+        lambda v: {"objects": [{"label": "plate", "mass_properties": {"center_of_mass": v}}]},
+        "objects[0].mass_properties.center_of_mass",
+    ),
+    "feature": (lambda v: {"objects": [], "features": [_hole("feat.a", v)]}, "features[0].center"),
+    "bbox": (lambda v: {"objects": [_box("b", v, [9, 9, 9])]}, "objects[0].bbox.min"),
+}
+
+
+@pytest.mark.parametrize("site", sorted(SPATIAL_SITES))
+@pytest.mark.parametrize(("vector", "index", "value", "token"), NON_FINITE, ids=["inf", "nan"])
+def test_non_finite_spatial_vector_is_rejected_when_read(tmp_path, capsys, site, vector, index, value, token):
+    make, location = SPATIAL_SITES[site]
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "spatial.json").write_text(json.dumps(make(vector)), encoding="utf-8")
+    requirements = tmp_path / "requirements.yaml"
+    requirements.write_text(yaml.safe_dump({"checks": [{"id": "n", "type": "feature_count", "min": 0}]}))
+
+    code = main(["evaluate", str(run_dir), "--requirements", str(requirements)])
+
+    payload = json.loads(capsys.readouterr().out, parse_constant=_reject_constant)
+    assert code == 1
+    assert f"{location}{index} is {token}" in payload["message"]
+    assert not (run_dir / "checks.json").exists()

@@ -93,8 +93,10 @@ through `cadx run`, `evaluate`, `bom`, `compare`, `render`, `shots`, and
    - `diagnostics.json` and `spatial.json` (written in the worker): the
      `ValueError` is raised inside the worker's `try`, so the run ends with
      `status: "error"` and that message in `errors`, and the design line
-     that published the value can be found from the path
-     (`features[0].diameter`, `published[0].metadata.density`). No source
+     that published the value can be found from the path. The path is the
+     first non-finite value in document order, which can be a derived one:
+     `features[0].diameter` for a NaN feature, but
+     `published[0].mass_properties.mass` for an infinite density. No source
      change is needed in `worker.py`; params are finite by decision 2, so the
      error diagnostics can always be written. A design that publishes a
      non-finite number therefore fails where it used to succeed; the
@@ -117,7 +119,7 @@ through `cadx run`, `evaluate`, `bom`, `compare`, `render`, `shots`, and
    introduced by the D7 fix (`opus/fix-corrupt-artifact-json`), for a
    non-finite number anywhere in the document, including a literal that
    overflows (`1e999`): `PATH is not strict JSON: objects[0].mass_properties.volume
-   is NaN; an older cadx wrote it, or it was edited. HINT`. The hint names
+   is NaN; an older cadx wrote it, or it was edited; HINT`. The hint names
    the command that rewrites the file: `cadx inspect RUN_DIR` for
    `spatial.json` (it re-reads `diagnostics.json`), `cadx run` for
    `diagnostics.json` and `bends.json`, `cadx evaluate` for `checks.json`,
@@ -178,3 +180,54 @@ Failure:
 - A strict writer loses a whole `checks.json` because one record held a
   non-finite number, with no path in the message.
 - A valid design (finite inputs) fails.
+
+## After Action Report
+
+- **Strict output.** `files.strict_dumps` backs `write_json` and
+  `cli._print`; `files.find_non_finite` gives the JSON path. Every test in
+  `tests/test_finite_artifacts.py` (196 cases) and
+  `tests/test_finite_run_artifacts.py` (4, kernel) parses stdout and every
+  JSON file under its directory with a parser that rejects the constants;
+  none was found. The edge-case designs of the Motivation, re-run on this
+  branch, write strict JSON. Met.
+- **Requirements.** Parametrized from `_CHECK_SCHEMAS`, `_RULE_BASE`, and
+  `_RULE_EXTRA`: 51 number-kind positions (every check type, every DFM rule,
+  a parametric sub-check), each with `inf`, `-inf`, and `nan`, fail that
+  check alone with `key 'K' must be a finite number; got V` while a valid
+  check beside it passes; the table assertion fails when a check type has no
+  base entry. Every untyped key (12 positions, mostly from the same table) reports
+  the position of a nested non-finite number. Met.
+- **Params.** `cadx run --params` with `.inf` exits 1 naming the key and
+  creates no run directory. Met.
+- **Reading.** `NaN`, `Infinity`, `-Infinity`, and `1e999` in any artifact
+  are an `ArtifactFileError` naming the file, the path, and the rewrite
+  command; `evaluate` exits 1 and leaves no `checks.json`, `compare` exits 2.
+  Met.
+- **Runs that changed.** Only those decisions 2 and 3 name: non-finite
+  params, and a design that publishes a non-finite number (a NaN feature
+  diameter, an infinite density). The zero-volume face with a material and
+  the empty `Part()` still run (kernel tests). Met.
+- **`checks.json` overflow: partly met.** A clearance between boxes at
+  `x = -1e308` and `x = 1e308` records an infinite gap. `cadx evaluate`
+  exits 1 with `cannot write .../checks.json: checks[0].observed is inf;
+  JSON has no NaN or Infinity` and writes no `checks.json`: the message names
+  the path, but the other records are lost. The fix is the
+  `evaluate._evaluate_check` hook of decision 3, left to the coordinator
+  because `evaluate.py` is outside this change's files.
+- **Existing tests changed** because decisions 1 and 4 move where a
+  non-finite number is rejected: the non-finite cases in
+  `test_bend_check_clauses.py`, `test_check_vector_inputs.py`,
+  `test_mass_check_finite_records.py`, `test_vector_validation.py`, and
+  `test_compare_displacement_pairing.py` now assert the validation message
+  or the read error, or use `null` where the test needs an unusable value
+  rather than NaN.
+- **Cost.** Reading and writing each walk the document once. On a synthetic
+  `spatial.json` of 5,000 and 20,000 features (1.4 and 5.8 MB),
+  `read_json` took 38 and 164 ms against 11 and 48 ms for a bare
+  `json.loads`, and `write_json` 93 and 382 ms against 65 and 265 ms for a
+  bare `json.dumps` and write. Both grow linearly (a factor of 4.3 for 4
+  times the size). Real `spatial.json` files are tens of kilobytes, where
+  the walk costs well under a millisecond.
+- **Not done.** Publish keywords (`publish_feature`, `publish`,
+  `publish_part_meta`) are not validated at the design line; the run fails
+  at the write instead, with a JSON path rather than the design line.

@@ -150,6 +150,8 @@ empty, not UTF-8, or hand-edited to a list) stops the command that reads it
 with a message that starts with the file's path and gives the reason (`PATH
 is not valid JSON: Expecting value: line 1 column 14 (char 13)`, `PATH is
 malformed: the top level is a list, not an object`), exit 1, no traceback.
+An artifact that holds `NaN` or `Infinity` stops the command the same way
+(ADR 0084, see "Artifact Contract").
 `compare` reports it with exit 2, like its other input errors. A `bend` check
 with a corrupt `bends.json`, and an `interference` or exact `clearance` check
 with a corrupt `diagnostics.json`, fail or fall back alone with that message.
@@ -235,6 +237,19 @@ with a hyphen, and has at most 128 characters (`plate`, `bracket_2`,
 
 `diagnostics.json` lists every export the run actually wrote; treat it as the
 authoritative artifact index.
+
+Every JSON artifact and every stdout payload is strict JSON: it never holds
+`NaN` or `Infinity` (ADR 0084), so `jq` and `JSON.parse` read it. A design
+that publishes a non-finite number (a feature `diameter=float("nan")`, an
+infinite `density`) fails its run with `cannot write PATH/diagnostics.json:
+features[0].diameter is nan; JSON has no NaN or Infinity` in `errors`. An
+artifact written by an older cadx, or edited, that holds `NaN`, `Infinity`,
+or an overflowing literal such as `1e999` is rejected when read, exit 1
+(`compare`: exit 2): `PATH is not strict JSON:
+objects[0].mass_properties.volume is NaN; an older cadx wrote it, or it was
+edited`, followed by the command that rewrites the file (`cadx inspect
+RUN_DIR` for `spatial.json`, `cadx evaluate` for `checks.json`, `cadx bom`
+for `bom.json`, `cadx run` for `diagnostics.json` and `bends.json`).
 
 ### Detected features in `spatial.json`
 
@@ -498,6 +513,17 @@ something:
   with an `error` that names the key, suggests the closest allowed key, and
   lists the allowed keys. Sub-checks of a `parametric` check are validated
   before any set runs.
+- Every number in a check must be finite (ADR 0084). YAML `.inf`, `-.inf`,
+  or `.nan` at a "num" key fails that check alone with `key 'tolerance' must
+  be a finite number; got inf`. Lists and other values the table does not
+  type (`support`, `expected`, `region.min`, `apex`, `axis`, `between`,
+  `material`, the `params` sets) are searched to any depth, and the error
+  gives the position: `key 'support'[2][0] must be a finite number; got
+  inf`, `params[0].width must be a finite number; got nan`. `description`
+  and `note` are not searched. A params file (`--params`, or a
+  `parametric` set's run) with a non-finite number stops with `params file
+  PATH: width is inf; a parameter must be a finite number`, before a run
+  directory is created.
 - A `manufacturability` check that names an unknown rule fails, and so does a
   `stability` check that sets `min_tip_angle_deg` without a positive
   `com_height`.

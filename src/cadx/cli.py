@@ -8,7 +8,6 @@ Detailed records are written to the run directory for later inspection.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import traceback
 from pathlib import Path
@@ -24,6 +23,7 @@ from cadx.files import (
     RunDirectoryError,
     check_run_dir,
     init_project,
+    strict_dumps,
 )
 from cadx.inspector import inspect_run
 from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
@@ -33,9 +33,13 @@ from cadx.shared import SpatialFactsError
 
 
 def _print(payload: dict[str, Any]) -> None:
-    """Emit compact JSON for machine consumers."""
+    """Emit compact, strict JSON for machine consumers.
 
-    print(json.dumps(payload, sort_keys=True))
+    Raises ``ValueError`` naming the value's JSON path, and prints nothing,
+    when ``payload`` holds NaN or an infinity (ADR 0084).
+    """
+
+    print(strict_dumps(payload, "print the result", sort_keys=True))
 
 
 # ADR 0061: an explicit --params must exist; the omitted default may be absent.
