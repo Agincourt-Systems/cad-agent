@@ -635,6 +635,10 @@ def _auto_detect_features(
     an import that yields no faces is treated as the same failure.
     """
 
+    step_exports = _step_exports(diagnostics, run_dir)
+    if not step_exports:
+        # No STEP file means nothing to detect; skip the 2 s kernel import (ADR 0077).
+        return [], []
     try:
         from build123d import import_step
     except Exception:
@@ -657,7 +661,7 @@ def _auto_detect_features(
 
     detected: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
-    for export in _step_exports(diagnostics, run_dir):
+    for export in step_exports:
         try:
             shape = import_step(export["path"])
             if not list(shape.faces()):

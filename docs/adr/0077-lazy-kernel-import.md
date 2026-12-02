@@ -91,3 +91,33 @@ an installed but unimportable build123d is a broken install. On an editable
 (development) install of build123d, `__version__` comes from setuptools-scm at
 import time and can differ from the metadata; a dict run would then record
 the metadata version.
+
+## After Action Report
+
+- **No kernel import for a dict run.** `test_a_plain_dict_run_never_tries_to_import_the_kernel`
+  failed before the change (123 logged attempts unblocked, starting with
+  `runtime_metadata`; one blocked attempt under `--block-kernel`) and passes
+  after, blocked and unblocked; the shim logged both the CLI and the worker
+  process. Met.
+- **Real shape unchanged.** `test_a_real_shape_run_still_imports_the_kernel_and_records_its_version`
+  (marked `kernel`): the worker imports build123d, `runtime` equals
+  `{"python_version": ..., "build123d_version": build123d.__version__}`, and
+  STEP and STL exports are written. The whole `kernel` set passes: 458 tests,
+  6 min 40 s. Met.
+- **Version value.** On fjord `build123d.__version__` and
+  `importlib.metadata.version("build123d")` are both `0.10.0`;
+  `test_the_runtime_version_matches_the_installed_distribution` pins it. Two
+  in-process tests pin the other branches (module already imported; not
+  installed). They passed before the change too, since they pin unchanged
+  behavior.
+- **Timings on fjord** (master `555d813` against this branch; other agents
+  were loading the host, so differences of a few seconds are noise):
+
+  | Measure | Before | After |
+  |---|---|---|
+  | `pytest -m "not kernel"` (unblocked) | 8 min 24 s | 66 s |
+  | `pytest -m "not kernel" --block-kernel` | 52 s | 51-60 s |
+  | `cadx run` of a dict design (wall, 3 runs) | 2.48-2.56 s | 0.22-0.26 s |
+
+  The unblocked fast suite is now within about 10% of the blocked one, so no
+  further kernel importer was chased.
