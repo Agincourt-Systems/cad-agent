@@ -12,6 +12,7 @@ subprocess that ``run_design`` spawns. The worker's processing stages live in
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import shutil
 import subprocess
@@ -42,16 +43,28 @@ def check_design_file(source: Path) -> None:
         raise DesignFileError(f"design file not found: {source}")
 
 
+def _build123d_version() -> str | None:
+    """Return the installed build123d version without importing build123d.
+
+    Importing it costs about 2 s, which a run of plain dict geometry must not
+    pay (ADR 0077). When the design already imported it, its ``__version__``
+    is used, exactly as before; otherwise the distribution metadata, which
+    equals ``__version__`` for a regular install. None when not installed.
+    """
+
+    module = sys.modules.get("build123d")
+    if module is not None:
+        return getattr(module, "__version__", None)
+    try:
+        return importlib.metadata.version("build123d")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def runtime_metadata() -> dict[str, Any]:
     """Capture runtime versions that affect reproducibility."""
 
-    try:
-        import build123d
-
-        build123d_version = getattr(build123d, "__version__", None)
-    except Exception:
-        build123d_version = None
-
+    build123d_version = _build123d_version()
     return {
         "python_version": sys.version.split()[0],
         "build123d_version": build123d_version,

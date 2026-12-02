@@ -42,8 +42,9 @@ stable.
   `--block-kernel` makes build123d and OCP unimportable in the test process
   and every subprocess it spawns, so an unmarked kernel test fails instead of
   passing or skipping. Kernel-marked files that cannot import show as skips.
-  Without the flag the same tests take about 6 minutes, because every `cadx`
-  subprocess then imports build123d (about 2 s) even for a synthetic design.
+  Without the flag the same tests take about as long (66 s against 60 s on
+  fjord), because a run of plain dict geometry does not import build123d
+  (ADR 0077); keep the flag in the gate because it proves the marking.
 - Extended suite (gate before merge, and before a commit that changes kernel
   behavior): `python3 -m pytest`. 858 tests (512 fast + 346 `kernel`),
   11.5 minutes on an otherwise idle fjord.
