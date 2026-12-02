@@ -209,6 +209,36 @@ def placement_record(placement: Any, name: str = "placement") -> dict[str, list[
 
 
 
+# ADR 0085: orientation components (degrees) at or below this are identity.
+# It admits build123d's signed zeros and the residue of a composed identity;
+# 1e-9 degrees moves a point 1 m from the origin by under 2e-8 mm.
+_ROTATION_TOLERANCE_DEG = 1e-9
+
+
+def translation_only(placement: Any, name: str = "placement") -> list[float] | None:
+    """Return the ``[x, y, z]`` position (mm) of a placement that has no rotation.
+
+    Dict geometry and synthetic mates apply a placement as a translation
+    only, so a rotation would be recorded and not applied (ADR 0085).
+    Returns ``None`` for ``None``. Raises ``ValueError`` as
+    :func:`placement_record` does, and, starting with ``"<name> orientation"``,
+    when any orientation component exceeds 1e-9 degrees.
+    """
+
+    record = placement_record(placement, name)
+    if record is None:
+        return None
+    orientation = record["orientation"]
+    if any(abs(component) > _ROTATION_TOLERANCE_DEG for component in orientation):
+        raise ValueError(
+            f"{name} orientation {orientation!r} cannot be applied: dict geometry is translated only "
+            "(ADR 0085); give the bbox already rotated with a position-only placement, "
+            "or publish a build123d shape"
+        )
+    return record["position"]
+
+
+
 def _location_from(value: Any, name: str = "mate frame") -> Any:
     """Coerce a mate frame (Location, 3-sequence, or position mapping) to a Location.
 
@@ -296,11 +326,13 @@ def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
                 f"{kind!r} mate requires real geometry; synthetic publications "
                 "support rigid and prismatic mates only"
             )
-        anchor_position = placement_position(anchor, names["anchor"])
-        target_position = placement_position(target, names["target"])
+        # ADR 0085: the position arithmetic below is exact only when no frame
+        # (the parent's placement included) carries a rotation.
+        anchor_position = translation_only(anchor, names["anchor"])
+        target_position = translation_only(target, names["target"])
         if anchor_position is None or target_position is None:
             raise ValueError("synthetic mates need 3-sequence anchor/target frames")
-        parent_position = placement_position(parent.get("placement"), names["parent"]) or [0.0, 0.0, 0.0]
+        parent_position = translation_only(parent.get("placement"), names["parent"]) or [0.0, 0.0, 0.0]
         pose_offset = [0.0, 0.0, travel]
         return [
             parent_value + target_value - anchor_value + pose_value

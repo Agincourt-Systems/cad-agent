@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from cadx.mass import mass_properties
-from cadx.placement import placed_object, placement_position, placement_record
+from cadx.placement import placed_object, placement_record, translation_only
 from cadx.shared import require_vector3, vector_from
 
 
@@ -101,7 +101,8 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         # part-frame box verbatim.
         if "bbox" in normalized:
             normalized["bbox_local"] = _normalize_bbox(obj["bbox"], bbox_name)
-        position = placement_position(placement, placement_name)
+        # ADR 0085: only the translation is applied, so a rotation fails.
+        position = translation_only(placement, placement_name)
         if position is not None and "bbox" in normalized:
             normalized["bbox"] = _translate_bbox(normalized["bbox"], position, bbox_name)
     else:

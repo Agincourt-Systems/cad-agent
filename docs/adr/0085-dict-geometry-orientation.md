@@ -139,3 +139,50 @@ real parent placed with a rotated `Location`) is dropped silently, while
 - Any change in the artifacts of a dict run whose placements and mate
   frames have zero orientation.
 - A dict run with a rotated placement that still succeeds.
+
+## After Action Report
+
+All success criteria are met; no failure criterion was triggered.
+
+- **Tests.** `tests/test_dict_geometry_orientation.py` adds 31 tests: 27
+  kernel-free (`translation_only` forms and threshold, `normalize_published`
+  with a `Location` stand-in, `cadx run` of rotated and unrotated dict
+  placements, synthetic mates with rotated and unrotated frames) and 4
+  kernel (a rotated `Location` on dict geometry, unrotated `Location`, `Pos`,
+  and composed-identity placements, a dict child of a real parent placed
+  with a 30 degree `Location`, a rotated `Location` target). Against the
+  code before the change, 23 failed. The 8 that passed pin unchanged
+  behavior: the five zero-orientation runs whose object record must equal a
+  literal of today's record (zero, signed zeros, a 1e-10 degree residue, no
+  orientation, a list), the identity stand-in, the prismatic dict mate, and
+  the unrotated kernel `Location`s.
+- **What the user sees.** The motivating run now exits 1 with empty stderr
+  and one `ValueError`:
+  `object 'arm' placement orientation [0.0, 0.0, 90.0] cannot be applied:
+  dict geometry is translated only (ADR 0085); ...`. A dict child mated to a
+  `Box` placed with `Location((0, 0, 3), (0, 0, 30))` gets a `mate_failed`
+  warning starting `mate of 'arm' parent 'base' placement orientation` and
+  no `placement`, where it was placed at the parent's position plus the
+  target as if the parent were unrotated.
+- **Bit-identical artifacts.** Two designs were run before and after the
+  change and every file compared byte for byte: six dict parts with zero,
+  signed-zero, absent, and list placements and two chained synthetic mates
+  with zero-orientation mapping frames (all four files identical); and a
+  kernel design with a rotated real `Box`, a revolute real child of it, dict
+  parts placed with `Location((5, 0, 0))` and `Pos`, and a dict child mated
+  with unrotated `Location` frames. In the second, `spatial.json`, the STL
+  and GLB files, and `diagnostics.json` (after replacing the run directory
+  name in its export paths) are identical; the STEP and DXF files differ
+  only in their embedded write timestamps.
+- **Existing tests.** No assertion changed. Fast suite: 1073 passed, 24
+  skipped. Kernel run of every `test_assembl*`, `test_mate*`,
+  `test_placement*`, `test_vector_validation`, `test_kinematic_joints`,
+  `test_sheet_metal_placement`, every file that contains `placement=` or
+  `mate(`, and the new file (23 files): 230 passed. `ruff check src tests`
+  and `python3 -m mypy` clean.
+- **Files outside `placement.py` and `normalize.py`.** None in `src/`.
+- **Left open.** A dict's `center_of_mass` is not moved by a translation
+  either (option (a) depends on fixing that first), and a mapping mate frame
+  `{"position": ..., "orientation": ...}` on a real shape is applied as a
+  translation by `_location_from` while `mate.anchor`/`mate.target` record
+  its orientation. Both are reported as proposals.
