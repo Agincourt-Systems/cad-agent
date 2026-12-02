@@ -547,13 +547,21 @@ blank volume; it is `t * width * (sum(flanges) + sum(radians(angle) *
 degree corner now moves the next leg outward by `(0.5 - k_factor) * t` along
 both axes (0.18 mm for t = 3, k = 0.44), while the flat pattern and
 `bends.json` are unchanged. A bend is rejected unless `0 < angle_deg <= 180`,
-`inside_radius >= 0`, `inside_radius + k_factor * t >= 0`, and the outside arc
+`inside_radius >= 0`, `0 <= k_factor <= 1`, and the outside arc
 `(inside_radius + t) * radians(angle_deg)` is at least 1e-4 mm (the kernel
 cannot build a shorter one); the `ValueError` names the bend index and, for a
 short arc, the smallest angle that works. An inside radius of 0 is a sharp
 inside corner, and a 180 degree bend at radius 0 is a closed hem. A chain whose
 legs overlap after folding, or whose folded solid is otherwise not valid,
 raises `ValueError` instead of exporting a broken solid (ADR 0064, ADR 0075).
+
+The k-factor is the neutral axis position as a fraction of the thickness,
+measured from the inside face, so it lies between 0 and 1 (ADR 0082). A value
+above 1 is usually a percentage (44 for 0.44) or the neutral-axis offset in mm
+(1.32 for 0.44 on 3 mm stock); the error gives both conversions. A value above
+0.5 is accepted with a `k_factor_unusual` warning in `diagnostics.json`
+(also on `SheetMetalPart.warnings`): air bending gives about 0.3 to 0.5, and
+a DIN 6935 correction factor is twice this k-factor (DIN 0.8 is 0.4 here).
 
 **Coordinate frames.** The flat pattern is width-centred (`x in [0, developed]`,
 `y in [-width/2, +width/2]`). The folded solid puts the base flange's lower fibre

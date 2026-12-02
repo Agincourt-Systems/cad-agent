@@ -56,6 +56,11 @@ class SheetMetalPart:
     ``spatial.json`` and the DFM rules need no explicit ``thickness`` /
     ``blank_length`` / ``blank_width`` parameters. Both default to ``None`` so a
     hand-built ``SheetMetalPart`` remains valid and simply gets no block.
+
+    ``warnings`` (ADR 0082) lists advisory records for inputs that are valid
+    but unusual, currently ``{"type": "k_factor_unusual", "bend", "k_factor",
+    "message"}`` for a k-factor above 0.5. ``publish_sheet_metal`` carries
+    them to ``diagnostics.json`` ``warnings``. Empty by default.
     """
 
     developed_length: float
@@ -66,6 +71,7 @@ class SheetMetalPart:
     holes: list[dict[str, Any]] = field(default_factory=list)
     thickness: float | None = None
     width: float | None = None
+    warnings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _bend_allowance(angle_deg: float, inside_radius: float, k_factor: float, thickness: float) -> float:
@@ -105,13 +111,13 @@ def _bend_number(index: int, spec: Any, key: str) -> float:
 def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, float, float, str]:
     """Return ``(angle_deg, inside_radius, k_factor, direction)`` for one bend spec.
 
-    Raises ``ValueError`` naming bend ``index`` for a malformed spec (ADR 0064)
-    or a bend the folded model cannot draw (ADR 0075): an outside-surface arc
-    ``(inside_radius + thickness) * radians(angle_deg)`` under
-    ``MIN_OUTSIDE_ARC_MM``, or a negative neutral radius ``inside_radius +
-    k_factor * thickness`` (a negative bend allowance). The k-factor does not
-    otherwise limit the bend, because the folded solid is drawn at the true
-    inside radius.
+    Raises ``ValueError`` naming bend ``index`` for a malformed spec (ADR 0064),
+    a ``k_factor`` outside ``[0, 1]`` (ADR 0082), or a bend the folded model
+    cannot draw (ADR 0075): an outside-surface arc ``(inside_radius +
+    thickness) * radians(angle_deg)`` under ``MIN_OUTSIDE_ARC_MM``. The
+    k-factor bound depends on the k-factor alone; the folded solid is drawn at
+    the true inside radius, so the k-factor never limits whether it can be
+    built.
     """
 
     if not isinstance(spec, Mapping):
@@ -128,16 +134,23 @@ def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, floa
         raise ValueError(f"bend {index}: angle_deg must satisfy 0 < angle_deg <= 180, got {angle_deg:g}")
     if inside_radius < 0.0:
         raise ValueError(f"bend {index}: inside_radius must be >= 0, got {inside_radius:g}")
-    # Without the ADR 0064 inside-fibre rule nothing else stops a negative
-    # k-factor from giving a negative bend allowance, which would make the
-    # developed length shorter than the legs and reverse the bend region.
-    neutral = inside_radius + k_factor * thickness
-    if neutral < 0.0:
-        raise ValueError(
-            f"bend {index}: inside_radius {inside_radius:g} mm + k_factor {k_factor:g} * thickness "
-            f"{thickness:g} mm gives a negative neutral radius {neutral:.4g} mm, so a negative bend "
-            "allowance; use k_factor >= 0"
+    # ADR 0082: outside [0, 1] the neutral axis is outside the material, which
+    # means a unit or sign mistake and a flat pattern of the wrong length. With
+    # inside_radius >= 0 this also keeps the neutral radius, and so the bend
+    # allowance, non-negative (the ADR 0075 rule it replaces).
+    if not 0.0 <= k_factor <= 1.0:
+        definition = (
+            f"bend {index}: k_factor {k_factor:g} is outside 0 <= k_factor <= 1. The k-factor is the "
+            "neutral axis position as a fraction of the thickness measured from the inside face, "
+            "so 0 is the inside face and 1 the outside face; air bending gives about 0.3 to 0.5"
         )
+        if k_factor > 1.0:
+            raise ValueError(
+                f"{definition}. If {k_factor:g} was meant as a percentage, use k_factor="
+                f"{k_factor / 100.0:.4g}; as the neutral-axis offset in mm, use k_factor="
+                f"{k_factor / thickness:.4g}"
+            )
+        raise ValueError(f"{definition}. A negative k-factor puts the neutral axis outside the material on the inside")
     outside_arc = (inside_radius + thickness) * radians(angle_deg)
     if outside_arc < MIN_OUTSIDE_ARC_MM:
         smallest = degrees(MIN_OUTSIDE_ARC_MM / (inside_radius + thickness))
@@ -151,6 +164,30 @@ def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, floa
             f"angle_deg >= {smallest:.3g} or a larger inside_radius"
         )
     return angle_deg, inside_radius, k_factor, direction
+
+
+# ADR 0082: above this k-factor the neutral axis is on the outside half of the
+# sheet, which bending theory does not give; the usual cause is a DIN 6935
+# correction factor, which is twice this k-factor.
+K_FACTOR_ADVISORY_MAX = 0.5
+
+
+def _k_factor_warning(index: int, k_factor: float) -> dict[str, Any] | None:
+    """Return a ``k_factor_unusual`` warning record for bend ``index``, or ``None``."""
+
+    if k_factor <= K_FACTOR_ADVISORY_MAX:
+        return None
+    return {
+        "type": "k_factor_unusual",
+        "bend": index,
+        "k_factor": k_factor,
+        "message": (
+            f"bend {index}: k_factor {k_factor:g} is above {K_FACTOR_ADVISORY_MAX:g}, which puts the "
+            "neutral axis on the outside half of the sheet; air bending gives about 0.3 to 0.5. "
+            f"A DIN 6935 correction factor is twice this k-factor: DIN {k_factor:g} is "
+            f"k_factor={k_factor / 2.0:g}"
+        ),
+    }
 
 
 class _FoldOverlapError(Exception):
@@ -419,12 +456,15 @@ def bend_chain(
     ``(flanges[0] + inside_radius + t, width, flanges[1] + inside_radius + t)``.
     The k-factor sets only the bend allowance of the flat pattern. ``bends`` is a list of ``N-1``
     bend descriptions, each a dict with keys ``angle_deg`` (``0 < angle_deg <=
-    180``), ``inside_radius`` (mm, ``>= 0``), ``k_factor``, and optional
-    ``direction`` (``"up"``, the default, or ``"down"``).
+    180``), ``inside_radius`` (mm, ``>= 0``), ``k_factor`` (``0 <= k_factor <=
+    1``, the neutral axis as a fraction of ``t`` from the inside face), and
+    optional ``direction`` (``"up"``, the default, or ``"down"``). A k-factor
+    above 0.5 is accepted with a ``k_factor_unusual`` record in the returned
+    part's ``warnings`` (ADR 0082).
 
     Raises ``ValueError`` naming the bend index for a missing or non-numeric key,
-    an angle out of range, a negative inside radius (ADR 0064), a negative
-    neutral radius ``inside_radius + k_factor * t``, or an outside arc
+    an angle out of range, a negative inside radius (ADR 0064), a k-factor
+    outside ``[0, 1]`` (ADR 0082), or an outside arc
     ``(inside_radius + t) * radians(angle_deg)`` under ``MIN_OUTSIDE_ARC_MM``;
     the last message gives the smallest angle that works (ADR 0075). Also
     raises ``ValueError`` rather than return a folded solid whose legs overlap
@@ -475,8 +515,12 @@ def bend_chain(
     directions: list[str] = []
     radii: list[float] = []
     allowances: list[float] = []
+    advisories: list[dict[str, Any]] = []
     for index, spec in enumerate(bends):
         angle_deg, inside_radius, k_factor, direction = _validate_bend(index, spec, thickness)
+        advisory = _k_factor_warning(index, k_factor)
+        if advisory is not None:
+            advisories.append(advisory)
         angles_deg.append(angle_deg)
         directions.append(direction)
         radii.append(inside_radius)
@@ -575,6 +619,7 @@ def bend_chain(
         holes=resolved_holes,
         thickness=thickness,
         width=width,
+        warnings=advisories,
     )
 
 

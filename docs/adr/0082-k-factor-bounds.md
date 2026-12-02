@@ -116,3 +116,43 @@ here, its typical 0.6 to 0.9 is 0.3 to 0.45 here). A DIN value passed as
 - A design with `0 <= k_factor <= 0.5` produces different artifacts
   (developed length, DXF, `bends.json`, folded solid, or warnings).
 - A `k_factor` above 1 or below 0 builds a part.
+
+## After Action Report
+
+All success criteria are met; no failure criterion was triggered.
+
+- **Tests.** `tests/test_k_factor_bounds.py` adds 16 tests: 9 kernel-free
+  (five out-of-range values, the percentage and offset conversions, the
+  negative-value message, and the warning on a missing DXF exporter) and 7
+  kernel (four usual values with no warning, two warnings in a three-bend
+  chain, the warning in `diagnostics.json` through `cadx run`, and the
+  warning on a failed DXF export). The first 14 written all failed against
+  the code before the change (no bound, no `warnings` attribute); the two
+  export-path tests, written with the `exports.py` change, failed with that
+  change reverted.
+- **Messages.** `k_factor=44` names `bend 0`, the definition, the range,
+  and "as a percentage, use k_factor=0.44"; `k_factor=1.32` with
+  `thickness=3` gives "as the neutral-axis offset in mm, use
+  k_factor=0.44"; `-0.5` says the axis is outside the material on the
+  inside and offers no conversion.
+- **Existing designs.** No existing assertion changed. The k-factors in
+  the test files are 0, 0.25, 0.3, 0.33, 0.4, 0.44, 0.5, and 0.8 (the
+  ADR 0064 grid, accepted with a warning that no grid test reads), plus
+  -0.5 (`test_negative_neutral_radius_is_rejected`, which still sees a
+  `ValueError` naming bend 0 and `k_factor`) and 0.9 with a negative inside
+  radius (still rejected by the inside-radius check first). Values at or
+  below 0.5 produce the same part, `bends.json`, DXF, and no warning; the
+  only new key is the internal `flat["warnings"]` list, which no artifact
+  serializes.
+- **Runs.** Fast suite: 758 passed, 22 skipped. Kernel run of every
+  `test_sheet_metal*`, `test_zero_radius_bend_detection`, and every other
+  file that imports `cadx.sheetmetal` or calls `publish_sheet_metal`
+  (`test_dxf_export`, `test_sheet_dfm_frames`, `test_bom`,
+  `test_detected_feature_dedup`, `test_duplicate_label`,
+  `test_input_exit_contract`, `test_manufacturability`,
+  `test_sheet_blank_metadata`): 488 passed. No `tests/test_bend*.py` file
+  exists. `ruff check src tests` and `python3 -m mypy` clean.
+- **Files outside `sheetmetal.py`.** `registry.publish_sheet_metal` copies
+  `part.warnings` into the entry's `flat` record (3 lines);
+  `exports.export_sheet_metal` returns them, labelled, on all three return
+  paths (decision 3).

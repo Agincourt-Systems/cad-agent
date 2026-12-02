@@ -421,10 +421,15 @@ def export_sheet_metal(entry: dict[str, Any], run_dir: Path) -> tuple[list[dict[
         return [], []
 
     label = entry["label"]
+    # ADR 0082: the part's advisory records reach the run's warnings here,
+    # whatever happens to the DXF.
+    advisories = [{**warning, "label": label} for warning in flat.get("warnings") or []]
     try:
         from build123d import ExportDXF  # noqa: F401  availability probe
     except Exception as exc:
-        return [], [{"type": "export_dependency_missing", "message": f"build123d DXF export is unavailable: {exc}"}]
+        return [], advisories + [
+            {"type": "export_dependency_missing", "message": f"build123d DXF export is unavailable: {exc}"}
+        ]
 
     bend_lines = flat.get("bend_lines") or []
     try:
@@ -435,9 +440,9 @@ def export_sheet_metal(entry: dict[str, Any], run_dir: Path) -> tuple[list[dict[
         record = _flat_export_record(label, target, flat["layer"], None, _profile_area(flat["profile"]))
         if bend_lines:
             record["layers"] = [flat["layer"], "bend"]
-        return [record], []
+        return [record], advisories
     except Exception as exc:
-        return [], [{"type": "flat_export_failed", "label": label, "message": str(exc)}]
+        return [], advisories + [{"type": "flat_export_failed", "label": label, "message": str(exc)}]
 
 
 
