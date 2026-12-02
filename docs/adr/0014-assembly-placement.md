@@ -50,7 +50,8 @@ Extend the public signature to
   `placement` argument is still accepted as a `Location`, a `{"position": [...]}`
   mapping, or a bare 3-sequence; the runner translates the dict's `bbox` and
   records the same `placement` key, so evaluator and CLI tests exercise placement
-  without a CAD kernel.
+  without a CAD kernel. (Superseded in part by ADR 0085: a dict placement with a
+  non-zero orientation fails, because only the translation is applied.)
 - `placement=None` leaves objects exactly as today: no `placement` key is
   written, preserving byte-compatible output for existing designs.
 

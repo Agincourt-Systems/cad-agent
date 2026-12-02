@@ -705,6 +705,16 @@ shape, or a `Location` that `located()` rejects fails the run with a
 an unknown mapping key. An empty shape with a placement is accepted
 unchanged.
 
+A dict publication is translated only: its `bbox` moves by the placement
+position, and its other keys (`mass_properties` included) are copied as
+written. A placement with a rotation (any orientation component above 1e-9
+degrees, as a mapping or a `Location`) on dict geometry therefore fails the
+run with a `ValueError` naming `object '<label>' placement orientation`
+(ADR 0085); give the bbox already rotated with a position-only placement, or
+publish a build123d shape. A mate on a dict child fails the same way, as a
+`mate_failed` warning, when its anchor, its target, or its parent's placement
+has a rotation.
+
 Mates resolve to ordinary placements (chains allowed, any publish order), the
 declared relationship is recorded on the spatial object, and cross-part checks
 (`clearance`, `interference`, `feature_alignment`, `center_of_mass`,
