@@ -302,7 +302,11 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   `{"status": "error", "message": ...}` naming it, and exits 2. So does a
   vector metric (or a `bbox.min`/`bbox.max` used for `bbox.center`) that is
   not three finite numbers; the message names the object, metric, and run
-  (ADR 0072).
+  (ADR 0072). So does a malformed `spatial.json`: a top level that is not an
+  object, an `objects` or `features` value that is present but not a list
+  (`null` included), an object without a string `id`, or a feature whose
+  `id` is not a string; the message names the file and the key. A feature
+  entry with no `id` at all is skipped.
 
 ## Requirement check types
 

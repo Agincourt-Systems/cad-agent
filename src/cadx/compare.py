@@ -328,14 +328,49 @@ def _compare_checks(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any] |
     }
 
 
+def _json_type(value: Any) -> str:
+    """The JSON name of a parsed value's type, for error messages."""
+
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    return "an object" if isinstance(value, dict) else "a list"
+
+
 def _read_spatial(run_dir: Path) -> dict[str, Any]:
+    """Read a run's ``spatial.json`` and check the shape compare relies on.
+
+    ``objects`` and ``features`` are each absent or a list. Ids are dict keys
+    and are sorted together, so an unhashable or non-string id cannot be
+    compared. Every object needs a string ``id``. A feature entry that is not
+    a record, or has no ``id``, is skipped as it always was (ADR 0065: it
+    cannot be paired); one whose ``id`` is not a string is an error. Raises
+    ``ValueError`` naming the file and the key.
+    """
+
     path = run_dir / "spatial.json"
     if not path.is_file():
         raise ValueError(
             f"{run_dir} has no spatial.json; compare needs two completed runs "
             "(run `cadx run`, or `cadx inspect` to rewrite spatial.json)"
         )
-    return read_json(path)
+    spatial = read_json(path)
+    if not isinstance(spatial, dict):
+        raise ValueError(f"{path} is malformed: the top level is {_json_type(spatial)}, not an object")
+    for key in ("objects", "features"):
+        records = spatial.get(key, [])
+        if not isinstance(records, list):
+            raise ValueError(f'{path} is malformed: "{key}" is {_json_type(records)}, not a list')
+        for index, record in enumerate(records):
+            skippable = key == "features" and not (isinstance(record, dict) and "id" in record)
+            if not skippable and not (isinstance(record, dict) and isinstance(record.get("id"), str)):
+                raise ValueError(f'{path} is malformed: "{key}"[{index}] is not an object with a string "id"')
+    return spatial
 
 
 def compare_runs(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any]:
