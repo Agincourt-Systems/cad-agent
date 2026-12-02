@@ -7,6 +7,7 @@ load or visually inspect the underlying geometry.
 
 from __future__ import annotations
 
+import copy
 import difflib
 import re
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Any, cast
 import yaml
 
 from cadx.dfm import RULES, evaluate_manufacturability
-from cadx.files import read_json, write_json, write_yaml
+from cadx.files import RequirementsFileError, load_requirements, read_json, write_json, write_yaml
 from cadx.shared import object_index, point_segment_distance, resolve_export_path
 
 
@@ -63,6 +64,39 @@ def _numeric_status(observed: float, check: dict[str, Any]) -> bool:
     return True
 
 
+class SpatialFactsError(Exception):
+    """``spatial.json`` has an object or feature list that is not a list.
+
+    Deliberately not a ``ValueError``: the target and point resolvers catch
+    ``ValueError`` to report a bad reference, and this error must reach
+    :func:`_evaluate_check` with its own message.
+    """
+
+
+_LIST_NOUNS = {"objects": "object", "features": "feature"}
+
+
+def _spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
+    """Return ``spatial[key]`` (``"objects"`` or ``"features"``).
+
+    A missing key is an empty list (nothing published). Any other non-list
+    value raises :class:`SpatialFactsError` naming ``spatial.json``.
+    """
+
+    value = spatial.get(key, [])
+    if not isinstance(value, list):
+        shown = "null" if value is None else type(value).__name__
+        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {shown}")
+    return value
+
+
+def _object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """:func:`cadx.shared.object_index` after checking the object list."""
+
+    _spatial_list(spatial, "objects")
+    return object_index(spatial)
+
+
 def _resolve_dimension(spatial: dict[str, Any], target: str) -> Any:
     """Resolve target paths such as ``obj.plate.bbox.size.x``.
 
@@ -75,7 +109,7 @@ def _resolve_dimension(spatial: dict[str, Any], target: str) -> Any:
     if len(parts) < 3 or parts[0] != "obj":
         raise ValueError(f"unsupported dimension target {target!r}")
 
-    objects = object_index(spatial)
+    objects = _object_index(spatial)
     current: Any = objects[parts[1]]
     for part in parts[2:]:
         if isinstance(current, list) and part in AXIS_INDEX:
@@ -218,7 +252,7 @@ def _check_clearance(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     """
 
     left_ref, right_ref = check["between"]
-    objects = object_index(spatial)
+    objects = _object_index(spatial)
     problems = []
     for ref in (left_ref, right_ref):
         try:
@@ -355,7 +389,7 @@ def _feature_selector(check: dict[str, Any]) -> dict[str, Any]:
 def _select_features(spatial: dict[str, Any], selector: dict[str, Any]) -> list[dict[str, Any]]:
     """Return every feature matching ``selector``; no match is an empty list."""
 
-    features = spatial.get("features", [])
+    features = _spatial_list(spatial, "features")
     if "id" in selector:
         return [feature for feature in features if feature.get("id") == selector["id"]]
     kind = selector.get("kind")
@@ -581,10 +615,10 @@ def _interference_objects(
     ``feature_alignment``).
     """
 
-    objects = spatial.get("objects", [])
+    objects = _spatial_list(spatial, "objects")
     if "between" not in check:
         return objects, None
-    index = object_index(spatial)
+    index = _object_index(spatial)
     selected: list[dict[str, Any]] = []
     for ref in check["between"]:
         try:
@@ -623,8 +657,7 @@ def _check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir:
             "overlaps": [],
             "tolerance": tolerance,
         }
-    # Not None once error is None, except for a spatial.json whose "objects" is
-    # null, which fails below exactly as before this annotation.
+    # _interference_objects returns exactly one of (objects, error).
     selected = cast(list[dict[str, Any]], selected)
     fallback_reason = None
     try:
@@ -879,7 +912,7 @@ def _check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | 
             label = _label_from_ref(ref)
         except (ValueError, AttributeError):
             label = None
-        if label is None or label not in object_index(spatial or {}):
+        if label is None or label not in _object_index(spatial or {}):
             return {
                 "id": check["id"],
                 "type": "bend",
@@ -972,6 +1005,24 @@ def _base_params(run_dir: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+def _overlay_params(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Return ``base`` with a parametric set's ``overlay`` applied (ADR 0070).
+
+    Where both values are mappings they merge key by key, to any depth; any
+    other overlay value (scalar, list, ``None``, or a different type) replaces
+    the base value whole. A set therefore cannot remove a key. The result is a
+    deep copy: ``base`` is the recorded ``base_params`` shared by every set.
+    """
+
+    merged = copy.deepcopy(base)
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _overlay_params(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
 def _range_violations(set_run_dir: Path) -> list[dict[str, Any]]:
     """Return a swept run's declared joint-limit violations (ADR 0039, D-009).
 
@@ -1023,7 +1074,7 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     evaluated against that set's ``spatial.json``. The aggregate passes only when
     every set passes. The sweep directory is cleared each evaluation so re-running
     is idempotent; its name is the check id made path-safe by
-    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058);
+    :func:`_sweep_dir_name`. Each set overlays the run's parameters (ADR 0058, 0070);
     the record's ``base_params`` is that base, or ``None`` with a ``warning``
     when the run directory has no parameter record.
     """
@@ -1051,7 +1102,7 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     sets: list[dict[str, Any]] = []
     for params in param_sets:
         set_run_dir, status, errors = _run_param_set(
-            run_dir, {**(base_params or {}), **params}, sweep_root, timeout
+            run_dir, _overlay_params(base_params or {}, params), sweep_root, timeout
         )
         if status != "ok":
             # Carry the worker's error type and message (traceback dropped to
@@ -1133,7 +1184,7 @@ def _resolve_point(spatial: dict[str, Any], spec: Any) -> tuple[list[float] | No
         # "center" must be empty or exactly "bbox".
         parts = spec.split(".")
         if len(parts) >= 2 and parts[0] == "obj" and parts[-1] == "center" and parts[2:-1] in ([], ["bbox"]):
-            obj = object_index(spatial).get(parts[1])
+            obj = _object_index(spatial).get(parts[1])
             if obj is None:
                 return None, f"no object {spec!r}"
             bbox = obj.get("bbox")
@@ -1245,7 +1296,7 @@ def _view_cone_target_points(
     if isinstance(target, str):
         if not target.startswith("obj."):
             return None, f"unsupported target {target!r}; expected obj.<label> or a point"
-        obj = object_index(spatial).get(target.split(".", 1)[1])
+        obj = _object_index(spatial).get(target.split(".", 1)[1])
         if obj is None:
             return None, f"no object {target!r}"
         bbox = obj.get("bbox")
@@ -1301,7 +1352,7 @@ def _check_view_cone(spatial: dict[str, Any], check: dict[str, Any]) -> dict[str
     for occluder in check.get("occluders", []) or []:
         if not isinstance(occluder, str) or not occluder.startswith("obj."):
             return _view_cone_error(check, f"unsupported occluder {occluder!r}; expected obj.<label>")
-        obj = object_index(spatial).get(occluder.split(".", 1)[1])
+        obj = _object_index(spatial).get(occluder.split(".", 1)[1])
         if obj is None:
             return _view_cone_error(check, f"no occluder object {occluder!r}")
         bbox = obj.get("bbox")
@@ -1532,6 +1583,14 @@ _CHECK_SCHEMAS: dict[str, _Schema] = {
     ),
 }
 
+# Top-level keys of a requirements file (ADR 0069). Only ``checks`` is read;
+# ``intent`` and ``assumptions`` are documented in the design spec and are not
+# interpreted. Every comparison is in millimeters with no conversion, so a file
+# that states another unit would be judged in the wrong one.
+_REQUIREMENTS_SCHEMA = _Schema(
+    optional={"checks": "list?", "units": ("mm",), "intent": "any", "assumptions": "any"},
+)
+
 
 def _kind_problem(name: str, value: Any, kind: Any) -> str | None:
     """Return why ``value`` does not match ``kind``, or ``None`` if it does."""
@@ -1655,6 +1714,27 @@ def _validate_check(check: Any, nested: bool = False) -> str | None:
     return "; ".join(problems) if problems else None
 
 
+def _load_checks(requirements_path: Path) -> list[Any]:
+    """Load a requirements file and return its checks (ADR 0069).
+
+    Raises :class:`RequirementsFileError` naming the path and every problem
+    when the file cannot be loaded, has a top-level key outside
+    ``_REQUIREMENTS_SCHEMA``, or defines no checks. The entries themselves
+    are not judged here; each is validated in :func:`_evaluate_check`.
+    """
+
+    requirements = load_requirements(requirements_path)
+    problems = _schema_problems(requirements, _REQUIREMENTS_SCHEMA, "a requirements file")
+    checks = requirements.get("checks")
+    if checks is None or checks == []:
+        # A gate that checks nothing must never report a pass. Any other
+        # non-list value is already reported as "must be a list".
+        problems.append("it defines no checks")
+    if problems:
+        raise RequirementsFileError(f"requirements file {requirements_path}: {'; '.join(problems)}")
+    return cast(list[Any], checks)
+
+
 def _evaluate_check(
     spatial: dict[str, Any],
     check: Any,
@@ -1702,6 +1782,9 @@ def _evaluate_check(
         return _dispatch_check(spatial, check, run_dir, timeout)
     except UnsupportedCheckType:
         raise
+    except SpatialFactsError as exc:
+        # The message already names spatial.json; the generic prefix would hide it.
+        return {"id": check["id"], "type": check["type"], "status": "fail", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - deliberate per-check boundary
         detail = f"missing key {exc.args[0]!r}" if isinstance(exc, KeyError) and exc.args else str(exc)
         return {
@@ -1826,29 +1909,38 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
     A focused, read-mostly view that runs each parametric sweep and reports the
     aggregate verdicts without rewriting ``checks.json`` (which ``evaluate``
     owns).
+
+    Raises :class:`RequirementsFileError` for a file :func:`_load_checks`
+    rejects, or one with no ``parametric`` check: a sweep that ran nothing
+    must not pass (ADR 0069).
     """
 
-    requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8")) or {}
-    # A parametric check reads each set's own spatial.json, never the base
-    # run's, so no spatial facts are loaded here.
-    sweeps = [
-        _evaluate_check({}, check, run_dir, timeout, position)
-        for position, check in enumerate(requirements.get("checks") or [])
+    parametric = [
+        (position, check)
+        for position, check in enumerate(_load_checks(requirements_path))
         if isinstance(check, dict) and check.get("type") == "parametric"
     ]
+    if not parametric:
+        raise RequirementsFileError(
+            f"requirements file {requirements_path} defines no parametric checks; cadx sweep has nothing to run"
+        )
+    # A parametric check reads each set's own spatial.json, never the base
+    # run's, so no spatial facts are loaded here.
+    sweeps = [_evaluate_check({}, check, run_dir, timeout, position) for position, check in parametric]
     failed = [sweep["id"] for sweep in sweeps if sweep["status"] != "pass"]
     return {"status": "pass" if not failed else "fail", "sweeps": sweeps, "failed": failed}
 
 
 def evaluate_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> dict[str, Any]:
-    """Evaluate ``requirements.yaml`` against a run's spatial facts."""
+    """Evaluate ``requirements.yaml`` against a run's spatial facts.
+
+    Raises :class:`RequirementsFileError` (a ``ValueError``) before anything
+    is written when :func:`_load_checks` rejects the file (ADR 0069).
+    """
 
     spatial = read_json(run_dir / "spatial.json")
-    requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8")) or {}
-    results = [
-        _evaluate_check(spatial, check, run_dir, timeout, position)
-        for position, check in enumerate(requirements.get("checks") or [])
-    ]
+    checks = _load_checks(requirements_path)
+    results = [_evaluate_check(spatial, check, run_dir, timeout, position) for position, check in enumerate(checks)]
     failed = [result["id"] for result in results if result["status"] != "pass"]
 
     payload = {

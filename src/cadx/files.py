@@ -117,6 +117,39 @@ def load_params(path: Path, *, required: bool) -> dict[str, Any]:
     return params
 
 
+class RequirementsFileError(ValueError):
+    """A requirements file is missing, unreadable, or defines nothing to check (ADR 0069)."""
+
+
+def load_requirements(path: Path) -> dict[str, Any]:
+    """Load a requirements file as a YAML mapping (ADR 0069).
+
+    Unlike a params file there is no optional default: a missing file is an
+    error, and so is an empty one, because a gate with nothing to check must
+    not pass. Raises :class:`RequirementsFileError`, whose message names
+    ``path``, when the file does not exist, does not parse, is empty, or is
+    not a mapping. The top-level keys are judged by the evaluator.
+    """
+
+    if not path.exists():
+        raise RequirementsFileError(f"requirements file not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RequirementsFileError(f"requirements file {path} could not be read: {exc}") from exc
+    try:
+        requirements = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RequirementsFileError(f"requirements file {path} is not valid YAML: {exc}") from exc
+    if requirements is None:
+        raise RequirementsFileError(f"requirements file {path} is empty; it defines no checks")
+    if not isinstance(requirements, dict):
+        raise RequirementsFileError(
+            f"requirements file {path} must contain a YAML mapping, not {type(requirements).__name__}"
+        )
+    return requirements
+
+
 def write_yaml(path: Path, payload: dict[str, Any]) -> None:
     """Write resolved YAML in a stable key order."""
 

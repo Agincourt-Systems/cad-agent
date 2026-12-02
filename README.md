@@ -121,8 +121,8 @@ subcommand prints `{"status": "error", "message": ...}`.
 |---|---|---|
 | `init`, `inspect`, `render`, `shots`, `compare`, `bom` | the artifacts were written | an error stopped the command |
 | `run` | run `status` is `ok` | the run failed (`error`, `timeout`), the design file is missing, or the params file is missing or malformed |
-| `evaluate` | every check passed | at least one check failed, or an error stopped the command |
-| `sweep` | every parametric set passed | at least one set failed, or an error |
+| `evaluate` | every check passed | at least one check failed, or an error stopped the command (including a requirements file that is missing or defines no checks) |
+| `sweep` | every parametric set passed | at least one set failed, the requirements file has no `parametric` check, or an error |
 | `loop` | an evaluation passed | the iteration limit was reached, the agent command failed, or an error |
 | `publish` | the run was published | the hub rejected it, or an error |
 
@@ -267,8 +267,20 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
 
 ## Requirement check types
 
-`requirements.yaml` drives autonomous convergence. `cadx evaluate` supports these
-check `type`s:
+`requirements.yaml` drives autonomous convergence. It is a YAML mapping whose
+top-level keys are `checks` (the list of checks), `units` (only `mm`: every
+value is compared in millimeters, without conversion), and the free text
+`intent`, `assumptions`, `description`, and `note`, which are not interpreted
+(ADR 0069). `cadx evaluate` and `cadx sweep` stop with
+`{"status": "error", "message": ...}` naming the file, exit 1, and write no
+`checks.json` when the file is missing (the default `requirements.yaml`
+included), does not parse, is not a mapping, has any other top-level key, or
+defines no checks (an empty file, no `checks`, or `checks: []`). A gate with
+nothing to check never reports `pass`. For the same reason `cadx sweep`
+fails when the file has no `parametric` check. `cadx loop` raises the same
+error at its first evaluation (exit 1, with a traceback on stderr).
+
+`cadx evaluate` supports these check `type`s:
 
 - `dimension` — a scalar bounding box / size / distance against `equals` or a
   `min`/`max` range with `tolerance`.
@@ -362,6 +374,10 @@ comparing something:
 - A `manufacturability` check that names an unknown rule fails, and so does a
   `stability` check that sets `min_tip_angle_deg` without a positive
   `com_height`.
+- A `spatial.json` whose `objects` or `features` is present but not a list
+  (for example `null`) fails each check that reads it with the error
+  `spatial.json has no object list: 'objects' is null` (or the feature
+  equivalent). A missing key means nothing was published.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
   failure) fails the check; it is not counted as "no overlap".
 - `report.md` prints the `error` of each failed check.
@@ -413,9 +429,16 @@ checks:
 
 Each set overlays the parameters the run was executed with (ADR 0058): a
 parameter the set does not name keeps the run's value from
-`params.resolved.yaml`, and a set that names it overrides it (a shallow merge).
-The record's `base_params` holds that base, and each set's `params` is the set
-as written. A run directory without a usable `params.resolved.yaml` runs each
+`params.resolved.yaml`, and a set that names it overrides it. Mappings merge
+key by key at any depth (ADR 0070): with run parameters
+`motor: {kv: 900, poles: 14}`, the set `{motor: {kv: 1200}}` runs with
+`motor: {kv: 1200, poles: 14}`. Any other value (a scalar, a list, `null`, or
+a value of a different type) replaces the run's value whole, so a set states
+a list in full. A set cannot remove a parameter, at any depth; removing one
+would make the design fall back to its own default, which is what the overlay
+prevents. The record's `base_params` holds that base, and each set's `params`
+is the set as written; the merged parameters a set ran with are in its
+`sweeps/<check id>/NNNN/params.resolved.yaml`. A run directory without a usable `params.resolved.yaml` runs each
 set with its own parameters only and reports `base_params: null` with a
 `warning`.
 

@@ -17,7 +17,7 @@ from typing import Any
 from cadx.bom import build_bom
 from cadx.compare import compare_runs
 from cadx.evaluate import evaluate_run, sweep_run
-from cadx.files import ParamsFileError, init_project
+from cadx.files import ParamsFileError, RequirementsFileError, init_project
 from cadx.inspector import inspect_run
 from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
 from cadx.renderer import render_run, render_shots
@@ -181,12 +181,14 @@ def _dispatch(args: argparse.Namespace) -> int:
             return 2
         _print(payload)
         return 0 if payload["status"] == "ok" else 1
-    if args.command == "evaluate":
-        payload = evaluate_run(args.run_dir, args.requirements, args.timeout_seconds)
-        _print(payload)
-        return 0 if payload["status"] == "pass" else 1
-    if args.command == "sweep":
-        payload = sweep_run(args.run_dir, args.requirements, args.timeout_seconds)
+    if args.command in ("evaluate", "sweep"):
+        evaluator = evaluate_run if args.command == "evaluate" else sweep_run
+        try:
+            payload = evaluator(args.run_dir, args.requirements, args.timeout_seconds)
+        except RequirementsFileError as exc:
+            # An input error (ADR 0069): the message names the file, so no traceback.
+            _print({"status": "error", "message": str(exc)})
+            return 1
         _print(payload)
         return 0 if payload["status"] == "pass" else 1
     if args.command == "compare":
