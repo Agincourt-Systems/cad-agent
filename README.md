@@ -297,12 +297,14 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   each moved feature once under `changed` with its left and right `center`,
   and `renumbered` stays empty. When an edit adds a feature that is
   detected first and also moves the others, the added feature is the one
-  in `added` and the moved ones are `changed` and `renumbered`. Limits: a
-  move larger than about half the feature pitch combined with an added or
-  removed feature is read as the shorter move; a pattern moved by exactly
+  in `added` and the moved ones are `changed` and `renumbered`. Limits: an
+  added or removed feature combined with a move larger than about half the
+  feature pitch, or larger than the gap between the added feature and the
+  nearest old one, can be read as the shorter move; a pattern moved by exactly
   its pitch pairs its coincident features geometrically (one removed, one
   added); a rotation is not modelled. The pass is an exact assignment,
-  O(N³) in the group size: about 1 to 3 s for a 500-feature group.
+  O(N³) in the group size: 0.6 to 3 s for a 500-feature group, on top of
+  about 3.5 s for the geometric pass.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
