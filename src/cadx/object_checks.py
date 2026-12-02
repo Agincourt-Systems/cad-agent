@@ -299,13 +299,20 @@ def _interference_objects(
     """Select the objects an interference check ranges over.
 
     Returns ``(objects, None)`` for a valid selection, or ``(None, error)`` when
-    a ``between`` reference names an object that does not exist, so the check can
-    report a descriptive failure instead of raising (matching
+    a ``between`` reference names an object that does not exist, or when the
+    check has no ``between`` and the run has fewer than two objects, so the
+    check can report a descriptive failure instead of raising (matching
     ``feature_alignment``).
     """
 
     objects = spatial_list(spatial, "objects")
     if "between" not in check:
+        if len(objects) < 2:
+            # A gate that measured nothing must not pass: the run-level case of
+            # ADR 0078 decision 6. A `between` needs no such test: validation
+            # requires two names and each must exist.
+            count = f"{len(objects)} object{'' if len(objects) == 1 else 's'}"
+            return None, f"interference needs two objects to compare: the run has {count}, no pair to measure"
         return objects, None
     index = checked_object_index(spatial)
     selected: list[dict[str, Any]] = []
@@ -357,9 +364,7 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
 
     # ADR 0059: the method is chosen per check, never per pair, and recorded.
     without_step = [obj["label"] for obj in selected if obj["label"] not in step_index]
-    if len(selected) < 2:
-        fallback_reason = "fewer than two objects selected; no pair to measure"
-    elif without_step and fallback_reason is None:
+    if without_step and fallback_reason is None:
         fallback_reason = "every pair uses bounding-box overlap because some objects have no STEP export"
     use_exact = fallback_reason is None
     pairs: list[list[str]] = []

@@ -128,8 +128,11 @@ def test_a_missing_list_still_means_none_published(tmp_path):
         ],
     )
 
-    assert records["interference"]["status"] == "pass"
-    assert records["interference"]["fallback_reason"] == "fewer than two objects selected; no pair to measure"
+    # No objects leaves no pair to measure, which fails (D6) without naming spatial.json.
+    assert records["interference"]["status"] == "fail"
+    assert records["interference"]["error"] == (
+        "interference needs two objects to compare: the run has 0 objects, no pair to measure"
+    )
     assert records["holes"]["status"] == "pass" and records["holes"]["observed"] == 0
     assert records["dimension"]["status"] == "fail" and "spatial.json" not in records["dimension"]["error"]
 

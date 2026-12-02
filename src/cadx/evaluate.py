@@ -27,7 +27,14 @@ from cadx.object_checks import (
     check_interference,
     check_scalar_target,
 )
-from cadx.parametric import joint_limit_violations, overlay_params, recorded_params, run_param_set, sweep_dir_name
+from cadx.parametric import (
+    check_snapshot,
+    joint_limit_violations,
+    overlay_params,
+    recorded_params,
+    run_param_set,
+    sweep_dir_name,
+)
 from cadx.requirements import KNOWN_CHECK_TYPES, load_checks, validate_check
 from cadx.view_cone import check_view_cone
 
@@ -44,7 +51,7 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
     into ``<run_dir>/sweeps/<check id>/NNNN`` and the listed sub-checks are
     evaluated against that set's ``spatial.json``. The aggregate passes only when
     every set passes. The sweep directory is cleared each evaluation so re-running
-    is idempotent; its name is the check id made path-safe by
+    is idempotent, but only after the run's ``source_snapshot.py`` is found; its name is the check id made path-safe by
     :func:`sweep_dir_name`. Each set overlays the run's parameters (ADR 0058, 0070);
     the record's ``base_params`` is that base, or ``None`` with a ``warning``
     when the run directory has no parameter record.
@@ -52,9 +59,11 @@ def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> d
 
     import shutil
 
-    # Read the required keys before touching the filesystem, so a malformed
-    # check fails without first deleting an earlier sweep's artifacts.
+    # Read the required keys, and check the snapshot every set re-runs, before
+    # touching the filesystem, so a check that cannot run fails without first
+    # deleting an earlier sweep's artifacts or leaving an empty sweep behind.
     param_sets = check["params"]
+    check_snapshot(run_dir)
     sweep_root = run_dir / "sweeps" / sweep_dir_name(check["id"])
     if sweep_root.exists():
         shutil.rmtree(sweep_root)

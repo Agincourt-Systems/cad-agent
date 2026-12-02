@@ -387,7 +387,10 @@ be read as current. `cadx sweep` writes no result file and leaves
 - `interference` — no pair of solids overlaps (BREP intersection volume). The
   record's `method` is `exact` when every selected object has a STEP export.
   Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
-  record adds `fallback_reason` and `objects_without_step`.
+  record adds `fallback_reason` and `objects_without_step`. Without
+  `between` the check ranges over every object; on a run with fewer than two
+  objects it fails with an `error` giving the object count, since there is
+  no pair to measure.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
   The observed center of mass (for `stability` too), `expected`, `region.min`,
   and `region.max` must each be three finite numbers, and `tolerance` must be
@@ -505,7 +508,11 @@ something:
 - A `spatial.json` whose `objects` or `features` is present but not a list
   (for example `null`) fails each check that reads it with the error
   `spatial.json has no object list: 'objects' is null` (or the feature
-  equivalent). `cadx bom`, `cadx render`, and `cadx shots` stop on the same
+  equivalent). So does an entry of either list that is not a mapping, or an
+  object without a string `label`, with an error naming the list and index
+  (`spatial.json objects[2] is null, not an object`,
+  `spatial.json objects[0] has no "label"`). A feature needs no particular
+  key. `cadx bom`, `cadx render`, and `cadx shots` stop on the same
   message as a JSON error (exit 1, no traceback) before writing any output. A missing key
   means nothing was published.
 - An `interference` pair that cannot be measured (unreadable STEP, kernel
@@ -574,7 +581,10 @@ set with its own parameters only and reports `base_params: null` with a
 
 Each set re-runs the run's `source_snapshot.py` with the original design
 directory on `sys.path`, so a design may import sibling modules (for example
-`from _shared import box`). The `<check id>` directory name is the id with
+`from _shared import box`). Without that file the check fails with
+`design file not found: <run>/source_snapshot.py` before it creates or
+deletes anything under the run directory; an earlier `sweeps/<check id>/`
+is kept. The `<check id>` directory name is the id with
 every character outside `[A-Za-z0-9._-]` replaced by `_`, so it always stays
 inside `sweeps/`. A set whose design run fails records
 `run_status` and an `errors` list of `{type, message}` from the worker; the

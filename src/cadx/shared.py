@@ -95,7 +95,8 @@ def require_finite(value: Any, name: str) -> float:
 
 
 class SpatialFactsError(Exception):
-    """``spatial.json`` has an object or feature list that is not a list.
+    """``spatial.json`` has an object or feature list that is not a list, or
+    a malformed entry in one (see :func:`spatial_list`).
 
     Deliberately not a ``ValueError``: the requirement checks' target and
     point resolvers catch ``ValueError`` to report a bad reference, and this
@@ -116,14 +117,55 @@ def spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
     ``TypeError`` from iterating ``None`` or a loop over a string's
     characters. A missing key is an empty list (nothing published). Any other
     non-list value raises :class:`SpatialFactsError` naming ``spatial.json``.
-    The entries themselves are not checked.
+
+    Each entry must be a mapping, and each object must carry a string
+    ``label``: every object reader indexes or sorts by it. A feature needs no
+    particular key here; ``compare`` and the feature checks skip one without
+    an ``id``. A bad entry raises :class:`SpatialFactsError` naming the list
+    and index, e.g. ``spatial.json objects[2] is null, not an object``.
     """
 
     value = spatial.get(key, [])
     if not isinstance(value, list):
-        shown = "null" if value is None else type(value).__name__
-        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {shown}")
+        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {_json_type(value)}")
+    seen = _VALIDATED.get(id(value))
+    if seen is not None and seen[0] is value and seen[1] == len(value):
+        return value
+    _validate_entries(value, key)
+    if len(_VALIDATED) >= _VALIDATED_LIMIT:
+        del _VALIDATED[next(iter(_VALIDATED))]
+    _VALIDATED[id(value)] = (value, len(value))
     return value
+
+
+# Lists that passed _validate_entries, by id, with their length then. One
+# evaluation calls spatial_list several times per check on the same loaded
+# list; revalidating 8,000 features each time added about 10 % to
+# `cadx evaluate`. Holding the list keeps its id from being reused while it
+# is cached; the length check catches an append. Readers never replace an
+# entry in place, which is the one change this cache would miss.
+_VALIDATED: dict[int, tuple[list[Any], int]] = {}
+_VALIDATED_LIMIT = 16
+
+
+def _validate_entries(value: list[Any], key: str) -> None:
+    """Raise :class:`SpatialFactsError` for the first malformed entry."""
+
+    objects = key == "objects"
+    for index, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            raise SpatialFactsError(f"spatial.json {key}[{index}] is {_json_type(entry)}, not an object")
+        if objects and not isinstance(entry.get("label"), str):
+            if "label" not in entry:
+                raise SpatialFactsError(f'spatial.json {key}[{index}] has no "label"')
+            shown = _json_type(entry["label"])
+            raise SpatialFactsError(f'spatial.json {key}[{index}] "label" is {shown}, not a string')
+
+
+def _json_type(value: Any) -> str:
+    """Name a decoded JSON value's type as the error messages show it."""
+
+    return "null" if value is None else type(value).__name__
 
 
 def object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
