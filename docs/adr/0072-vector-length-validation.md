@@ -139,4 +139,33 @@ No site is an intentional truncation.
 
 ## After Action Report
 
-(Written when the work is complete.)
+All success criteria are met; no failure criterion was triggered.
+
+- **Tests.** `tests/test_vector_validation.py` adds 39 kernel-free tests.
+  Run against the old sites (with a stand-in `require_vector3` that only
+  converted), 31 failed: every rejection case of the validator, the three
+  `feature_alignment` cases, `min_web`, the three compare cases, the four
+  `placement_position` rejections, the mapping orientation, the five run
+  failures, and the two mate warnings. The 8 that passed pin valid input:
+  the accepted forms (list, tuple, vector, iterable, numpy), a valid
+  `min_web` web of 1 mm, a valid synthetic placement, and
+  `placement_position` on every valid form.
+- **What the user sees.** Confirmed by test: a check records
+  `could not evaluate check (ValueError): feature 'feat.b' axis must be 3
+  finite numbers ...` and the other checks pass; `cadx compare` exits 2
+  with the JSON error and empty stderr; a bad own placement or synthetic
+  bbox gives run status `error`, exit 1, and a `ValueError` naming the part
+  and field in `diagnostics.json`; a bad mate frame gives one `mate_failed`
+  warning naming the part and field.
+- **Valid input unchanged.** Validated values are used as given where the
+  old code used them as given (compare deltas, synthetic bbox corners), and
+  converted to floats where the old code converted (placement, alignment),
+  so outputs stay identical. Kernel tests of the placement, mate, normalize,
+  DFM, alignment, compare, render, and view-cone files: 127 passed. Fast
+  suite: 570 passed, 19 skipped. `ruff check src tests` and
+  `python3 -m mypy` clean.
+- **Remaining `strict=False`.** 14 of 28 sites, all in `evaluate.py`
+  (outside `_axis_alignment`) and `inspector.py`, as classified above.
+- **Behavior change for odd input.** A string coordinate such as `"1.5"`
+  was accepted by `float()` before and is now an error; so is a `Decimal`
+  (not a `numbers.Real`). No test or document used either.

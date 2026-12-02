@@ -10,14 +10,22 @@ from typing import Any
 
 from cadx.mass import mass_properties
 from cadx.placement import placed_object, placement_position, placement_record
-from cadx.shared import vector_from
+from cadx.shared import require_vector3, vector_from
 
 
-def _normalize_bbox(raw: Any) -> dict[str, list[float]]:
-    """Normalize several likely build123d bounding-box representations."""
+def _normalize_bbox(raw: Any, name: str) -> dict[str, list[float]]:
+    """Normalize several likely build123d bounding-box representations.
+
+    A mapping is a synthetic publication's bbox: its ``min`` and ``max``, when
+    present, must be three finite numbers, or ``ValueError`` names the field
+    as ``"<name>.min"`` (ADR 0072). Valid values are kept as given.
+    """
 
     if isinstance(raw, dict):
         bbox = dict(raw)
+        for corner in ("min", "max"):
+            if corner in bbox:
+                require_vector3(bbox[corner], f"{name}.{corner}")
     else:
         min_value = getattr(raw, "min", None)
         max_value = getattr(raw, "max", None)
@@ -28,7 +36,7 @@ def _normalize_bbox(raw: Any) -> dict[str, list[float]]:
         bbox = {"min": vector_from(min_value), "max": vector_from(max_value)}
 
     if "size" not in bbox and "min" in bbox and "max" in bbox:
-        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"], strict=False)]
+        bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"], strict=True)]
     return bbox
 
 
@@ -56,14 +64,21 @@ def _count_selector(obj: Any, name: str) -> int | None:
 
 
 
-def _translate_bbox(bbox: dict[str, list[float]], position: list[float]) -> dict[str, list[float]]:
-    """Shift a synthetic bounding box by a placement translation."""
+def _translate_bbox(bbox: dict[str, list[float]], position: list[float], name: str) -> dict[str, list[float]]:
+    """Shift a synthetic bounding box by a placement translation (mm).
+
+    ``position`` is a validated 3-vector. ``bbox.min`` and ``bbox.max`` are
+    validated here, so a short corner raises ``ValueError`` naming
+    ``"<name>.min"`` instead of losing a coordinate (ADR 0072).
+    """
 
     shifted = dict(bbox)
     if "min" in bbox and "max" in bbox:
-        shifted["min"] = [value + offset for value, offset in zip(bbox["min"], position, strict=False)]
-        shifted["max"] = [value + offset for value, offset in zip(bbox["max"], position, strict=False)]
-        shifted["size"] = [high - low for low, high in zip(shifted["min"], shifted["max"], strict=False)]
+        require_vector3(bbox["min"], f"{name}.min")
+        require_vector3(bbox["max"], f"{name}.max")
+        shifted["min"] = [value + offset for value, offset in zip(bbox["min"], position, strict=True)]
+        shifted["max"] = [value + offset for value, offset in zip(bbox["max"], position, strict=True)]
+        shifted["size"] = [high - low for low, high in zip(shifted["min"], shifted["max"], strict=True)]
     return shifted
 
 
@@ -74,6 +89,10 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
     label = entry["label"]
     obj = entry["object"]
     placement = entry.get("placement")
+    # ADR 0072: a malformed placement or synthetic bbox raises ValueError
+    # starting with these names, which fails the run in the worker.
+    bbox_name = f"object {label!r} bbox"
+    placement_name = f"object {label!r} placement"
     if isinstance(obj, dict):
         normalized = dict(obj)
         # ADR 0049 (D-025): capture the part-frame bbox BEFORE the placement
@@ -81,14 +100,14 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         # publication's authored bbox is already at identity, so it is the
         # part-frame box verbatim.
         if "bbox" in normalized:
-            normalized["bbox_local"] = _normalize_bbox(obj["bbox"])
-        position = placement_position(placement)
+            normalized["bbox_local"] = _normalize_bbox(obj["bbox"], bbox_name)
+        position = placement_position(placement, placement_name)
         if position is not None and "bbox" in normalized:
-            normalized["bbox"] = _translate_bbox(normalized["bbox"], position)
+            normalized["bbox"] = _translate_bbox(normalized["bbox"], position, bbox_name)
     else:
         placed = placed_object(entry)
         bbox_method = getattr(placed, "bounding_box", None)
-        bbox = _normalize_bbox(bbox_method() if callable(bbox_method) else getattr(placed, "bbox", {}))
+        bbox = _normalize_bbox(bbox_method() if callable(bbox_method) else getattr(placed, "bbox", {}), bbox_name)
         # ADR 0049 (D-025): the part-frame bbox is the bounding box of the
         # UNPLACED authored geometry (identity placement). This is measured
         # directly rather than by un-rotating the world AABB, which is not
@@ -98,7 +117,7 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         local = entry["object"]
         local_bbox_method = getattr(local, "bounding_box", None)
         bbox_local = _normalize_bbox(
-            local_bbox_method() if callable(local_bbox_method) else getattr(local, "bbox", {})
+            local_bbox_method() if callable(local_bbox_method) else getattr(local, "bbox", {}), bbox_name
         )
         normalized = {
             "bbox": bbox,
@@ -118,10 +137,10 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
     if entry.get("metadata"):
         normalized["metadata"] = entry["metadata"]
     if "bbox" in normalized:
-        normalized["bbox"] = _normalize_bbox(normalized["bbox"])
+        normalized["bbox"] = _normalize_bbox(normalized["bbox"], bbox_name)
     if "bbox_local" in normalized:
-        normalized["bbox_local"] = _normalize_bbox(normalized["bbox_local"])
-    recorded_placement = placement_record(placement)
+        normalized["bbox_local"] = _normalize_bbox(normalized["bbox_local"], bbox_name)
+    recorded_placement = placement_record(placement, placement_name)
     if recorded_placement is not None:
         normalized["placement"] = recorded_placement
     elif not entry.get("mate"):

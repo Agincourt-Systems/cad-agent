@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from cadx.files import read_json
+from cadx.shared import require_vector3
 
 
 # Two numbers are equal when math.isclose accepts them with these tolerances.
@@ -58,10 +59,17 @@ def _feature_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
-def _vector_delta(left: list[float], right: list[float]) -> list[float]:
-    """Subtract two equal-length numeric vectors without adding numpy."""
+def _vector_delta(left: Any, right: Any, name: str) -> list[float]:
+    """Return ``right - left`` for two 3-vectors read from ``spatial.json``.
 
-    return [right_value - left_value for left_value, right_value in zip(left, right, strict=False)]
+    ``name`` (``"<object id> <metric>"``) names the field when either side is
+    not a 3-vector; ``ValueError`` then fails the comparison (ADR 0072).
+    Valid values are subtracted as given, so integer inputs stay integers.
+    """
+
+    require_vector3(left, f"{name} (left run)")
+    require_vector3(right, f"{name} (right run)")
+    return [right_value - left_value for left_value, right_value in zip(left, right, strict=True)]
 
 
 def _same(left: Any, right: Any) -> bool:
@@ -79,14 +87,19 @@ def _same(left: Any, right: Any) -> bool:
     return left == right
 
 
-def _metric(obj: dict[str, Any], name: str) -> Any:
-    """Return one dotted metric of a spatial object, or ``None`` when absent."""
+def _metric(obj: dict[str, Any], name: str, side: str) -> Any:
+    """Return one dotted metric of a spatial object, or ``None`` when absent.
+
+    ``side`` (``"left"`` or ``"right"``) only names the run in an error.
+    """
 
     if name == "bbox.center":
         bbox = obj.get("bbox") or {}
         if "min" not in bbox or "max" not in bbox:
             return None
-        return [(low + high) / 2.0 for low, high in zip(bbox["min"], bbox["max"], strict=False)]
+        require_vector3(bbox["min"], f"{obj.get('id')} bbox.min ({side} run)")
+        require_vector3(bbox["max"], f"{obj.get('id')} bbox.max ({side} run)")
+        return [(low + high) / 2.0 for low, high in zip(bbox["min"], bbox["max"], strict=True)]
     section, key = name.split(".", 1)
     return (obj.get(section) or {}).get(key)
 
@@ -98,14 +111,14 @@ def _compare_object(left: dict[str, Any], right: dict[str, Any]) -> tuple[dict[s
     one_sided: list[str] = []
     changed = False
     for name in _VECTOR_METRICS + _SCALAR_METRICS:
-        left_value, right_value = _metric(left, name), _metric(right, name)
+        left_value, right_value = _metric(left, name, "left"), _metric(right, name, "right")
         if left_value is None and right_value is None:
             continue
         if left_value is None or right_value is None:
             one_sided.append(name)
             continue
         if name in _VECTOR_METRICS:
-            deltas[name] = _vector_delta(left_value, right_value)
+            deltas[name] = _vector_delta(left_value, right_value, f"{left.get('id')} {name}")
         else:
             deltas[name] = right_value - left_value
         changed = changed or not _same(left_value, right_value)
@@ -323,7 +336,8 @@ def compare_runs(left_run_dir: Path, right_run_dir: Path) -> dict[str, Any]:
     (``identical``, the ``tolerance``, ``checks_compared``, and ``counts``).
 
     Raises ``ValueError`` naming the run directory when it has no
-    ``spatial.json``.
+    ``spatial.json``, or naming the object, metric, and run when a vector
+    metric present on both sides is not three finite numbers (ADR 0072).
     """
 
     left = _read_spatial(left_run_dir)

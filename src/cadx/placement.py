@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from cadx.shared import vector_from
+from cadx.shared import require_vector3, vector_from
 
 
 def placement_rotation(placement: Any) -> list[list[float]] | None:
@@ -94,56 +94,67 @@ def placed_object(entry: dict[str, Any]) -> Any:
 
 
 
-def placement_position(placement: Any) -> list[float] | None:
-    """Extract a ``[x, y, z]`` translation from a Location or plain mapping.
+def placement_position(placement: Any, name: str = "placement") -> list[float] | None:
+    """Extract a ``[x, y, z]`` translation (mm) from a Location or plain mapping.
 
     Accepts a build123d ``Location`` (``placement.position``), a
     ``{"position": [...]}`` mapping, or a bare 3-sequence so that kernel-free
-    synthetic publications can be placed in tests without build123d.
+    synthetic publications can be placed in tests without build123d. Returns
+    ``None`` for ``None`` and for any other value (a mapping without
+    ``position``, an unrelated object).
+
+    Raises ``ValueError`` starting with ``name`` (for example
+    ``"object 'arm' placement"``) when the position, or a list or tuple
+    placement of any length, is not three finite numbers (ADR 0072).
     """
 
     if placement is None:
         return None
     position = getattr(placement, "position", None)
     if position is not None:
-        return vector_from(position)
+        return require_vector3(position, f"{name} position")
     if isinstance(placement, dict) and "position" in placement:
-        return [float(component) for component in placement["position"]]
-    if isinstance(placement, (list, tuple)) and len(placement) == 3:
-        return [float(component) for component in placement]
+        return require_vector3(placement["position"], f"{name} position")
+    if isinstance(placement, (list, tuple)):
+        return require_vector3(placement, name)
     return None
 
 
 
-def placement_record(placement: Any) -> dict[str, list[float]] | None:
-    """Build the JSON ``{"position", "orientation"}`` record for a placement."""
+def placement_record(placement: Any, name: str = "placement") -> dict[str, list[float]] | None:
+    """Build the JSON ``{"position", "orientation"}`` record for a placement.
 
-    position = placement_position(placement)
+    Raises ``ValueError`` as :func:`placement_position` does, and when a
+    mapping's ``orientation`` is not three finite numbers.
+    """
+
+    position = placement_position(placement, name)
     if position is None:
         return None
     orientation = getattr(placement, "orientation", None)
     if orientation is not None:
         orientation = vector_from(orientation)
     elif isinstance(placement, dict):
-        orientation = [float(component) for component in placement.get("orientation", [0.0, 0.0, 0.0])]
+        orientation = require_vector3(placement.get("orientation", [0.0, 0.0, 0.0]), f"{name} orientation")
     else:
         orientation = [0.0, 0.0, 0.0]
     return {"position": position, "orientation": orientation}
 
 
 
-def _location_from(value: Any) -> Any:
+def _location_from(value: Any, name: str = "mate frame") -> Any:
     """Coerce a mate frame (Location, 3-sequence, or position mapping) to a Location.
 
     Orientation is honored only on real ``Location`` values; sequence and
-    mapping forms are translation-only by design.
+    mapping forms are translation-only by design. ``name`` starts the
+    ``ValueError`` for a malformed frame.
     """
 
     from build123d import Location
 
     if isinstance(value, Location):
         return value
-    position = placement_position(value)
+    position = placement_position(value, name)
     if position is None:
         raise ValueError(f"cannot interpret {value!r} as a mate frame")
     return Location(tuple(position))
@@ -183,6 +194,18 @@ def _mate_pose(spec: dict[str, Any]) -> tuple[str, float, float]:
 
 
 
+def _frame_names(entry: dict[str, Any], parent: dict[str, Any]) -> dict[str, str]:
+    """Field names for a mate's frames in validation errors (ADR 0072)."""
+
+    label = entry["label"]
+    return {
+        "anchor": f"mate of {label!r} anchor",
+        "target": f"mate of {label!r} target",
+        "parent": f"mate of {label!r} parent {parent['label']!r} placement",
+    }
+
+
+
 def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
     """Compute the placement a mate resolves to: ``parent * target * J * anchor⁻¹``.
 
@@ -199,34 +222,35 @@ def _mate_placement(entry: dict[str, Any], parent: dict[str, Any]) -> Any:
 
     anchor, target = _mate_frames(entry, parent)
     kind, angle, travel = _mate_pose(entry["mate"])
+    names = _frame_names(entry, parent)
     if isinstance(entry["object"], dict):
         if kind in ("revolute", "cylindrical"):
             raise ValueError(
                 f"{kind!r} mate requires real geometry; synthetic publications "
                 "support rigid and prismatic mates only"
             )
-        anchor_position = placement_position(anchor)
-        target_position = placement_position(target)
+        anchor_position = placement_position(anchor, names["anchor"])
+        target_position = placement_position(target, names["target"])
         if anchor_position is None or target_position is None:
             raise ValueError("synthetic mates need 3-sequence anchor/target frames")
-        parent_position = placement_position(parent.get("placement")) or [0.0, 0.0, 0.0]
+        parent_position = placement_position(parent.get("placement"), names["parent"]) or [0.0, 0.0, 0.0]
         pose_offset = [0.0, 0.0, travel]
         return [
             parent_value + target_value - anchor_value + pose_value
             for parent_value, target_value, anchor_value, pose_value in zip(
-                parent_position, target_position, anchor_position, pose_offset, strict=False
+                parent_position, target_position, anchor_position, pose_offset, strict=True
             )
         ]
-    placement = _location_from(target)
+    placement = _location_from(target, names["target"])
     if kind != "rigid":
         from build123d import Location
 
         placement = placement * Location((0.0, 0.0, travel), (0.0, 0.0, angle))
-    placement = placement * _location_from(anchor).inverse()
+    placement = placement * _location_from(anchor, names["anchor"]).inverse()
     parent_placement = parent.get("placement")
     if parent_placement is None:
         return placement
-    return _location_from(parent_placement) * placement
+    return _location_from(parent_placement, names["parent"]) * placement
 
 
 
@@ -277,28 +301,29 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
 
     anchor, target = _mate_frames(entry, parent)
     kind, angle, travel = _mate_pose(entry["mate"])
+    names = _frame_names(entry, parent)
     export: dict[str, Any] = {
-        "anchor": placement_record(anchor),
-        "target": placement_record(target),
+        "anchor": placement_record(anchor, names["anchor"]),
+        "target": placement_record(target, names["target"]),
     }
 
     if isinstance(entry["object"], dict):
         # Synthetic (kernel-free) path: frames are translation-only 3-sequences,
         # so the world axis is the frame's untransformed local Z and the
         # zero-pose origin is ``parent + target − anchor`` (travel excluded).
-        anchor_position = placement_position(anchor) or [0.0, 0.0, 0.0]
-        target_position = placement_position(target) or [0.0, 0.0, 0.0]
-        parent_position = placement_position(parent.get("placement")) or [0.0, 0.0, 0.0]
+        anchor_position = placement_position(anchor, names["anchor"]) or [0.0, 0.0, 0.0]
+        target_position = placement_position(target, names["target"]) or [0.0, 0.0, 0.0]
+        parent_position = placement_position(parent.get("placement"), names["parent"]) or [0.0, 0.0, 0.0]
         origin_position = [
             parent_value + target_value - anchor_value
-            for parent_value, target_value, anchor_value in zip(parent_position, target_position, anchor_position, strict=False)
+            for parent_value, target_value, anchor_value in zip(parent_position, target_position, anchor_position, strict=True)
         ]
         export["origin"] = {"position": origin_position, "orientation": [0.0, 0.0, 0.0]}
         # ADR 0048 (D-018): parent-relative origin. The parent placement is a
         # pure translation here, so ``parent⁻¹ · origin_world`` is just
         # ``origin_world − parent_position`` (which equals ``target − anchor``).
         origin_in_parent = [
-            origin_value - parent_value for origin_value, parent_value in zip(origin_position, parent_position, strict=False)
+            origin_value - parent_value for origin_value, parent_value in zip(origin_position, parent_position, strict=True)
         ]
         export["origin_in_parent"] = {"position": origin_in_parent, "orientation": [0.0, 0.0, 0.0]}
         if kind in _KINEMATIC_KINDS:
@@ -312,7 +337,7 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
             # mates are rigid/prismatic only, so there is no rotation to apply.
             joint_origin_zero = [
                 parent_value + target_value
-                for parent_value, target_value in zip(parent_position, target_position, strict=False)
+                for parent_value, target_value in zip(parent_position, target_position, strict=True)
             ]
             export["joint_world_zero"] = {"origin": joint_origin_zero, "axis": [0.0, 0.0, 1.0]}
             export["joint_world"] = {
@@ -322,13 +347,13 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
         return export
 
     parent_placement = parent.get("placement")
-    world_target = _location_from(target)
+    world_target = _location_from(target, names["target"])
     if parent_placement is not None:
-        world_target = _location_from(parent_placement) * world_target
+        world_target = _location_from(parent_placement, names["parent"]) * world_target
     # Zero-pose origin: ``parent * target * anchor⁻¹`` — exactly what
     # ``_mate_placement`` computes when the pose ``J`` is the identity (angle 0,
     # travel 0), verified against its composition.
-    origin_location = world_target * _location_from(anchor).inverse()
+    origin_location = world_target * _location_from(anchor, names["anchor"]).inverse()
     export["origin"] = placement_record(origin_location)
     # ADR 0048 (D-018): parent-relative zero-pose origin for URDF ``<origin>``.
     # ``parent_placement⁻¹ · origin_world`` re-expresses the world origin in the
@@ -337,7 +362,7 @@ def _mate_frame_export(entry: dict[str, Any], parent: dict[str, Any]) -> dict[st
     # equals world there (pinned by test).
     parent_rotation = placement_rotation(parent_placement)
     if parent_placement is not None:
-        origin_in_parent = _location_from(parent_placement).inverse() * origin_location
+        origin_in_parent = _location_from(parent_placement, names["parent"]).inverse() * origin_location
     else:
         origin_in_parent = origin_location
     export["origin_in_parent"] = placement_record(origin_in_parent)

@@ -268,7 +268,10 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   changed status, and every compared number agrees within
   `math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)`.
 - A run directory without `spatial.json` prints
-  `{"status": "error", "message": ...}` naming it, and exits 2.
+  `{"status": "error", "message": ...}` naming it, and exits 2. So does a
+  vector metric (or a `bbox.min`/`bbox.max` used for `bbox.center`) that is
+  not three finite numbers; the message names the object, metric, and run
+  (ADR 0072).
 
 ## Requirement check types
 
@@ -356,7 +359,10 @@ comparing something:
 
 - A malformed check (a missing key, a wrong shape, a feature without the
   property the check needs, a kernel error) fails alone with an `error`, and
-  the other checks still evaluate. An entry with no `id` is reported as
+  the other checks still evaluate. A feature `center` or `axis` that
+  `feature_alignment` or the `min_web` rule reads must be three finite
+  numbers; anything else (two components, a boolean, a string, NaN) is such
+  an `error`, naming the feature and field (ADR 0072). An entry with no `id` is reported as
   `check[<position>]`.
 - Every check is validated against the key table below before it runs
   (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
@@ -509,6 +515,15 @@ publish("tower", tower,
 # or, with build123d RigidJoints defined on the shapes:
 publish("tower", tower, mate=mate(to="base", joint="plug", target_joint="socket"))
 ```
+
+A placement position or orientation, a mate frame given as a sequence or
+`{"position": ...}` mapping, and a synthetic publication's `bbox.min` and
+`bbox.max` must each be three finite numbers (ADR 0072); a 2-component
+vector is not padded with zero. A bad value in a part's own placement or
+bounding box fails the run (`status: "error"`, exit 1) with a `ValueError`
+in `diagnostics.json` `errors` that names the part and field. A bad mate
+frame gives a `mate_failed` warning naming them and leaves the part
+unplaced, like every other mate failure.
 
 Mates resolve to ordinary placements (chains allowed, any publish order), the
 declared relationship is recorded on the spatial object, and cross-part checks

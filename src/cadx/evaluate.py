@@ -17,7 +17,7 @@ import yaml
 
 from cadx.dfm import RULES, evaluate_manufacturability
 from cadx.files import read_json, write_json, write_yaml
-from cadx.shared import object_index, point_segment_distance, resolve_export_path
+from cadx.shared import object_index, point_segment_distance, require_vector3, resolve_export_path
 
 
 AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
@@ -463,16 +463,18 @@ def _axis_alignment(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> tup
     centers were published.
     """
 
-    center_a = [float(c) for c in feature_a["center"]]
-    center_b = [float(c) for c in feature_b["center"]]
-    axis_a = _unit_vector([float(c) for c in feature_a["axis"]])
-    axis_b = _unit_vector([float(c) for c in feature_b["axis"]])
+    # ADR 0072: a short, boolean, or non-finite vector raises (naming the
+    # feature and field) instead of giving a wrong angle or offset.
+    center_a = require_vector3(feature_a["center"], f"feature {feature_a.get('id')!r} center")
+    center_b = require_vector3(feature_b["center"], f"feature {feature_b.get('id')!r} center")
+    axis_a = _unit_vector(require_vector3(feature_a["axis"], f"feature {feature_a.get('id')!r} axis"))
+    axis_b = _unit_vector(require_vector3(feature_b["axis"], f"feature {feature_b.get('id')!r} axis"))
 
-    dot = min(1.0, max(-1.0, abs(sum(a * b for a, b in zip(axis_a, axis_b, strict=False)))))
+    dot = min(1.0, max(-1.0, abs(sum(a * b for a, b in zip(axis_a, axis_b, strict=True)))))
     angle = degrees(acos(dot))
 
-    between = [b - a for a, b in zip(center_a, center_b, strict=False)]
-    along = sum(component * axis for component, axis in zip(between, axis_a, strict=False))
+    between = [b - a for a, b in zip(center_a, center_b, strict=True)]
+    along = sum(component * axis for component, axis in zip(between, axis_a, strict=True))
     perpendicular_squared = sum(component * component for component in between) - along * along
     offset = sqrt(max(perpendicular_squared, 0.0))
     return offset, angle
