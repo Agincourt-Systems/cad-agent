@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from math import atan2, ceil, cos, degrees, isfinite, pi, radians, sin
+from math import atan2, ceil, cos, degrees, floor, isfinite, log10, pi, radians, sin
 from numbers import Real
 from typing import Any
 
@@ -79,10 +79,15 @@ def _bend_allowance(angle_deg: float, inside_radius: float, k_factor: float, thi
     return (pi / 180.0) * angle_deg * (inside_radius + k_factor * thickness)
 
 
-# ADR 0064: the shortest inside-fibre arc (mm) the folded model accepts. OCCT's
-# trace fails or self-intersects below about 1e-4 mm; this keeps a 100x margin
-# and is far below any fabrication tolerance.
-MIN_INSIDE_ARC_MM = 0.01
+# ADR 0075: the shortest outside-surface arc (mm) the folded model accepts.
+# OCCT cannot build the cross-section face at or below 2.7e-7 mm; this keeps a
+# margin of about 370x and is far below any fabrication tolerance.
+MIN_OUTSIDE_ARC_MM = 1e-4
+
+# ADR 0075: relative shortfall of the folded cross-section's area, against the
+# sum of its leg and bend pieces, that means two legs overlap after folding.
+# Touching legs (a closed hem) differ by about 1e-10.
+_OVERLAP_AREA_TOLERANCE = 1e-6
 
 
 def _bend_number(index: int, spec: Any, key: str) -> float:
@@ -100,10 +105,13 @@ def _bend_number(index: int, spec: Any, key: str) -> float:
 def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, float, float, str]:
     """Return ``(angle_deg, inside_radius, k_factor, direction)`` for one bend spec.
 
-    Raises ``ValueError`` naming bend ``index`` for any bend the ADR 0034 folded
-    model cannot build as a valid solid (ADR 0064). The folded solid's inside
-    fibre has radius ``inside_radius + (k_factor - 0.5) * thickness``, not
-    ``inside_radius``, so the limit depends on all three values and the angle.
+    Raises ``ValueError`` naming bend ``index`` for a malformed spec (ADR 0064)
+    or a bend the folded model cannot draw (ADR 0075): an outside-surface arc
+    ``(inside_radius + thickness) * radians(angle_deg)`` under
+    ``MIN_OUTSIDE_ARC_MM``, or a negative neutral radius ``inside_radius +
+    k_factor * thickness`` (a negative bend allowance). The k-factor does not
+    otherwise limit the bend, because the folded solid is drawn at the true
+    inside radius.
     """
 
     if not isinstance(spec, Mapping):
@@ -120,20 +128,33 @@ def _validate_bend(index: int, spec: Any, thickness: float) -> tuple[float, floa
         raise ValueError(f"bend {index}: angle_deg must satisfy 0 < angle_deg <= 180, got {angle_deg:g}")
     if inside_radius < 0.0:
         raise ValueError(f"bend {index}: inside_radius must be >= 0, got {inside_radius:g}")
-    inside_fibre = inside_radius + (k_factor - 0.5) * thickness
-    if inside_fibre * radians(angle_deg) < MIN_INSIDE_ARC_MM:
-        smallest = (0.5 - k_factor) * thickness + MIN_INSIDE_ARC_MM / radians(angle_deg)
-        # Positive because inside_radius >= 0 failed the rule. Round up so the
-        # printed value itself passes.
-        smallest = ceil(smallest * 1000.0) / 1000.0
+    # Without the ADR 0064 inside-fibre rule nothing else stops a negative
+    # k-factor from giving a negative bend allowance, which would make the
+    # developed length shorter than the legs and reverse the bend region.
+    neutral = inside_radius + k_factor * thickness
+    if neutral < 0.0:
         raise ValueError(
-            f"bend {index}: inside_radius {inside_radius:g} mm with k_factor {k_factor:g}, "
-            f"thickness {thickness:g} mm, and angle_deg {angle_deg:g} gives the folded solid an "
-            f"inside-fibre radius of {inside_fibre:.4g} mm (inside_radius + (k_factor - 0.5) * "
-            f"thickness), too small to build a valid solid; use inside_radius >= {smallest:.3f} mm "
-            "or a larger k_factor"
+            f"bend {index}: inside_radius {inside_radius:g} mm + k_factor {k_factor:g} * thickness "
+            f"{thickness:g} mm gives a negative neutral radius {neutral:.4g} mm, so a negative bend "
+            "allowance; use k_factor >= 0"
+        )
+    outside_arc = (inside_radius + thickness) * radians(angle_deg)
+    if outside_arc < MIN_OUTSIDE_ARC_MM:
+        smallest = degrees(MIN_OUTSIDE_ARC_MM / (inside_radius + thickness))
+        # Round up to three significant figures so the printed value passes.
+        step = 10.0 ** (floor(log10(smallest)) - 2)
+        smallest = ceil(smallest / step) * step
+        raise ValueError(
+            f"bend {index}: angle_deg {angle_deg:g} with inside_radius {inside_radius:g} mm and "
+            f"thickness {thickness:g} mm gives an outside arc of {outside_arc:.3g} mm, shorter than "
+            f"the {MIN_OUTSIDE_ARC_MM:g} mm the folded solid can be built with; use "
+            f"angle_deg >= {smallest:.3g} or a larger inside_radius"
         )
     return angle_deg, inside_radius, k_factor, direction
+
+
+class _FoldOverlapError(Exception):
+    """Two legs of a folded chain overlap (ADR 0075 decision 7)."""
 
 
 def _folded_profile(
@@ -141,95 +162,102 @@ def _folded_profile(
     angles_deg: list[float],
     directions: list[str],
     radii: list[float],
-    k_factors: list[float],
     *,
     thickness: float,
     width: float,
     holes: list[dict[str, Any]] | None = None,
     center_width: bool = False,
 ) -> Any:
-    """Connected, volume-conserving folded solid for any bend chain (ADR 0034).
+    """Connected folded solid at the true inside radius (ADR 0034, ADR 0075).
 
-    The part is modelled as a **constant-thickness ribbon** swept along its neutral
-    centreline in the XZ cross-section plane, then extruded by ``width`` along
-    ``y``. The centreline is a walk of straight segments (one per flange, of length
-    equal to the flange length) joined by circular arcs (one per bend). Each bend
-    arc has the neutral radius ``rho = inside_radius + k_factor * thickness`` and
-    sweeps the bend angle, turning left for ``up`` and right for ``down`` — so every
-    bend region is a true annular sector and the arc's centreline length is exactly
-    the bend allowance ``BA = radians(angle) * rho``.
+    The cross-section in the XZ plane is the union of one rectangle per leg,
+    ``thickness`` thick and as long as the leg, and one annular sector per bend,
+    with inside radius ``radii[j]`` and outside radius ``radii[j] + thickness``
+    (a circular sector when the inside radius is 0). It is extruded by
+    ``width``. A walk along the mid-surface places the pieces: each leg runs
+    straight along the current heading, and each bend turns it by the bend
+    angle on an arc of mid-surface radius ``radii[j] + thickness / 2``, left for
+    ``up`` and right for ``down``. The k-factor plays no part: it sets only the
+    flat pattern's bend allowance.
 
-    Why this conserves volume: ``build123d``'s ``trace(line_width=thickness)`` turns
-    the centreline into a band of constant thickness, and ``extrude(..., width)``
-    sweeps it out. By Pappus's theorem the volume is the ribbon's cross-sectional
-    area times the width, and that area is ``thickness * (sum(flange lengths) +
-    sum(BA)) == thickness * developed_length``. So the folded volume equals the
-    conserved blank volume ``developed_length * thickness * width`` exactly (to
-    numerical tolerance), for a single bend and for a chain alike — the ~4.9%
-    bend-region deficit of the old sharp-corner model (D-005) is removed.
+    Volume is ``thickness * width * (sum(flanges) + sum(radians(angle_j) *
+    (radii[j] + thickness / 2)))`` before holes, which differs from the blank
+    volume by ``(0.5 - k_factor) * thickness`` per radian of bend per unit of
+    ``thickness * width``.
 
-    Conserving volume keeps the folded straight runs at their flat lengths, so the
-    arc offsets each downstream flange by the bend radius rather than collapsing it
-    into a sharp corner: the single-bend bounding box becomes
-    ``(flange_a + rho + t/2, width, flange_b + rho + t/2)``. The extrude produces a
-    single face swept along one direction, hence one connected solid.
+    Raises ``_FoldOverlapError`` when the union's area falls short of the sum of
+    the pieces, which means two legs overlap after folding; the union itself
+    would fuse them into a valid solid with the wrong volume.
     """
 
-    from build123d import BuildLine, BuildSketch, CenterArc, Line, Plane, extrude, trace
+    from build123d import BuildLine, BuildSketch, CenterArc, Line, Plane, Polygon, extrude, make_face
 
-    # Walk the neutral centreline in a 2D (u == x, v == z) frame. The base flange
-    # runs along +x with its lower fibre at z = 0 (centreline at z = t/2), matching
-    # the historical "base sits on z = 0" convention as closely as the rounded model
-    # allows. Segments are collected as explicit endpoints / arc parameters and
-    # replayed into a single BuildLine so consecutive edges share exact endpoints.
+    # Walk the mid-surface in a 2D (u == x, v == z) frame. The base flange runs
+    # along +x with its lower face on z = 0 (mid-surface at z = t/2).
     #
-    # ADR 0040: record each flange's straight-run start point and heading so a
-    # flange-local hole (flange index + along/across offsets) can be located on
-    # the folded mid-surface for a clean boolean subtraction.
-    px, pz = 0.0, thickness / 2.0  # current centreline point
+    # ADR 0040: record each flange's mid-surface start point and heading so a
+    # flange-local hole (flange index + along/across offsets) lands at its
+    # stated distance from the start of its straight leg.
+    half = thickness / 2.0
+    px, pz = 0.0, half  # current mid-surface point
     phi = 0.0  # heading angle, CCW from +x toward +z
-    segments: list[tuple[str, Any]] = []
     flange_frames: list[tuple[float, float, float]] = []
+    expected_area = 0.0
     count = len(flanges)
-    for index, length in enumerate(flanges):
-        flange_frames.append((px, pz, phi))  # centreline start + heading of this flange
-        heading_x, heading_z = cos(phi), sin(phi)
-        end = (px + heading_x * length, pz + heading_z * length)
-        segments.append(("line", ((px, pz), end)))
-        px, pz = end
-        if index >= count - 1:
-            continue
-        rho = radii[index] + k_factors[index] * thickness
-        theta = angles_deg[index]
-        if directions[index] == "up":
-            # Left turn: arc centre is 90 deg CCW of the heading; signed sweep +theta.
-            normal = (-sin(phi), cos(phi))
-            sweep = theta
-        else:
-            # Right turn: arc centre is 90 deg CW of the heading; signed sweep -theta.
-            normal = (sin(phi), -cos(phi))
-            sweep = -theta
-        center = (px + rho * normal[0], pz + rho * normal[1])
-        start_angle = degrees(atan2(pz - center[1], px - center[0]))
-        segments.append(("arc", (center, rho, start_angle, sweep)))
-        # Advance the pen to the arc end and turn the heading.
-        end_angle = radians(start_angle + sweep)
-        px = center[0] + rho * cos(end_angle)
-        pz = center[1] + rho * sin(end_angle)
-        phi += radians(sweep)
-
-    # Build the ribbon on the XZ plane so the extrude runs along +y (the width),
-    # giving a bounding box of (x-extent, width, z-extent).
     with BuildSketch(Plane.XZ) as sketch:
-        with BuildLine():
-            for kind, data in segments:
-                if kind == "line":
-                    start, end = data
-                    Line(start, end)
-                else:
-                    center, rho, start_angle, sweep = data
-                    CenterArc(center, rho, start_angle, sweep)
-        trace(line_width=thickness)
+        for index, length in enumerate(flanges):
+            flange_frames.append((px, pz, phi))
+            heading = (cos(phi), sin(phi))
+            left = (-sin(phi) * half, cos(phi) * half)  # half-thickness offset to the left
+            end = (px + heading[0] * length, pz + heading[1] * length)
+            if length > 0.0:  # a zero-length leg adds no material
+                Polygon(
+                    (px + left[0], pz + left[1]),
+                    (end[0] + left[0], end[1] + left[1]),
+                    (end[0] - left[0], end[1] - left[1]),
+                    (px - left[0], pz - left[1]),
+                    align=None,
+                )
+                expected_area += thickness * length
+            px, pz = end
+            if index >= count - 1:
+                continue
+            inside, mid = radii[index], radii[index] + half
+            outside = inside + thickness
+            if directions[index] == "up":
+                # Left turn: centre 90 deg CCW of the heading; signed sweep +angle.
+                normal = (-sin(phi), cos(phi))
+                sweep = angles_deg[index]
+            else:
+                normal = (sin(phi), -cos(phi))
+                sweep = -angles_deg[index]
+            center = (px + mid * normal[0], pz + mid * normal[1])
+            start_angle = degrees(atan2(pz - center[1], px - center[0]))
+            start, stop = radians(start_angle), radians(start_angle + sweep)
+
+            def at(radius: float, angle: float, center: tuple[float, float] = center) -> tuple[float, float]:
+                return (center[0] + radius * cos(angle), center[1] + radius * sin(angle))
+
+            with BuildLine():
+                CenterArc(center, outside, start_angle, sweep)
+                if inside > 0.0:
+                    Line(at(outside, stop), at(inside, stop))
+                    CenterArc(center, inside, start_angle + sweep, -sweep)
+                    Line(at(inside, start), at(outside, start))
+                else:  # sharp inside corner: a circular sector
+                    Line(at(outside, stop), center)
+                    Line(center, at(outside, start))
+            make_face()
+            expected_area += radians(angles_deg[index]) * thickness * mid
+            px, pz = at(mid, stop)
+            phi += radians(sweep)
+
+    area = sketch.sketch.area
+    if area < expected_area * (1.0 - _OVERLAP_AREA_TOLERANCE):
+        raise _FoldOverlapError(
+            f"two legs overlap after folding (cross-section area {area:.6g} mm^2, "
+            f"{expected_area:.6g} mm^2 without overlap)"
+        )
     solid = extrude(sketch.sketch, width)
 
     # ADR 0040: subtract each flange-local hole/cutout from the folded solid so
@@ -386,28 +414,30 @@ def bend_chain(
 
     ``flanges`` is an ordered list of ``N`` straight-leg lengths (mm): the flat
     run of each leg, excluding the bend arcs. Each folded leg keeps that length
-    and the bend arc is added at the corner, so a single 90 degree bend folds to
-    the bounding box ``(flanges[0] + rho + t/2, width, flanges[1] + rho + t/2)``
-    with ``rho = inside_radius + k_factor * t``. ``bends`` is a list of ``N-1``
+    and the bend is added at the corner with its true inside radius (ADR 0075),
+    so a single 90 degree bend folds to the bounding box
+    ``(flanges[0] + inside_radius + t, width, flanges[1] + inside_radius + t)``.
+    The k-factor sets only the bend allowance of the flat pattern. ``bends`` is a list of ``N-1``
     bend descriptions, each a dict with keys ``angle_deg`` (``0 < angle_deg <=
     180``), ``inside_radius`` (mm, ``>= 0``), ``k_factor``, and optional
     ``direction`` (``"up"``, the default, or ``"down"``).
 
     Raises ``ValueError`` naming the bend index for a missing or non-numeric key,
-    an angle out of range, or a bend the folded model cannot build as a valid
-    solid: one whose inside-fibre arc ``(inside_radius + (k_factor - 0.5) * t) *
-    radians(angle_deg)`` is under ``MIN_INSIDE_ARC_MM``; the message gives the
-    smallest inside radius that works (ADR 0064). Also raises ``ValueError``
-    rather than return a folded solid the kernel reports invalid, for example
-    from a zero-length leg or legs that cross after folding.
+    an angle out of range, a negative inside radius (ADR 0064), a negative
+    neutral radius ``inside_radius + k_factor * t``, or an outside arc
+    ``(inside_radius + t) * radians(angle_deg)`` under ``MIN_OUTSIDE_ARC_MM``;
+    the last message gives the smallest angle that works (ADR 0075). Also
+    raises ``ValueError`` rather than return a folded solid whose legs overlap
+    after folding or that the kernel reports invalid.
 
     The developed length is ``sum(flanges) + sum(BA_j)``: the single blank is
     longer than the sum of the flange lengths by the sum of the bend allowances,
     so the shared web of a U-channel is counted exactly once (never the per-pair
     double-count the deficiency flags). Bend ``j`` sits at developed position
     ``sum(flanges[0..j]) + sum(BA[0..j-1]) + BA_j/2`` — the centreline of its bend
-    region — and spans the full width. The folded solid is a single connected,
-    volume-conserving swept ribbon (:func:`_folded_profile`, ADR 0034).
+    region — and spans the full width. The folded solid is a single connected
+    solid (:func:`_folded_profile`); its volume is not the blank volume, because
+    the bends are drawn at the true radius while the legs keep their length.
 
     **Folded-solid frame (ADR 0042, D-024).** The base flange's lower fibre lies
     on ``z = 0`` and the developed length runs along ``+x``. By default the part
@@ -444,14 +474,12 @@ def bend_chain(
     angles_deg: list[float] = []
     directions: list[str] = []
     radii: list[float] = []
-    k_factors: list[float] = []
     allowances: list[float] = []
     for index, spec in enumerate(bends):
         angle_deg, inside_radius, k_factor, direction = _validate_bend(index, spec, thickness)
         angles_deg.append(angle_deg)
         directions.append(direction)
         radii.append(inside_radius)
-        k_factors.append(k_factor)
         allowances.append(_bend_allowance(angle_deg, inside_radius, k_factor, thickness))
 
     developed_length = sum(flanges) + sum(allowances)
@@ -511,9 +539,9 @@ def bend_chain(
             }
         )
 
-    # ADR 0064 backstop: the per-bend rule cannot see chain-level defects (a
-    # zero-length leg, legs that cross after folding), so never return a solid
-    # the kernel rejected or reports invalid.
+    # ADR 0064 backstop: the per-bend rules cannot see chain-level defects
+    # (legs that cross after folding, ADR 0075), so never return a solid whose
+    # legs overlap or that the kernel rejected or reports invalid.
     invalid_reason = "the kernel reports is_valid False"
     try:
         folded = _folded_profile(
@@ -521,19 +549,21 @@ def bend_chain(
             angles_deg,
             directions,
             radii,
-            k_factors,
             thickness=thickness,
             width=width,
             holes=resolved_holes,
             center_width=center_width,
         )
+    except _FoldOverlapError as exc:
+        folded = None
+        invalid_reason = str(exc)
     except Exception as exc:  # OCCT raises its own exception types, not ValueError
         folded = None
         invalid_reason = f"the kernel failed: {type(exc).__name__}: {exc}"
     if folded is None or not folded.is_valid:
         raise ValueError(
             f"the folded solid for flanges {list(flanges)} is not a valid solid ({invalid_reason}); "
-            "check for a zero-length leg or legs that cross each other after folding"
+            "check for legs that cross each other after folding"
         )
 
     return SheetMetalPart(

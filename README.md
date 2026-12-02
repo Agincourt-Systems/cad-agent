@@ -531,20 +531,28 @@ A hole `u` runs from its flange's leading edge; `v` runs across the width from t
 centreline. A hole that would straddle a bend line, or run off the blank, is a
 clear error.
 
-**Leg lengths and bend limits.** The flange lengths are straight-leg lengths:
-each folded leg keeps its flat length and the bend arc is added at the corner,
-so a single 90 degree bend folds to the bounding box
-`(flange_a + rho + t/2, width, flange_b + rho + t/2)` with
-`rho = inside_radius + k_factor * t`. The developed length is
-`sum(flanges) + sum(bend allowances)`. The folded solid's inside fibre has
-radius `inside_radius + (k_factor - 0.5) * t`, so a small inside radius with a
-k-factor below 0.5 cannot be drawn: a bend is rejected unless
-`0 < angle_deg <= 180` and that radius times `radians(angle_deg)` is at least
-0.01 mm. The `ValueError` names the bend index and the smallest inside radius
-that works (for inside radius 0.2, k-factor 0.33, thickness 3, and 90 degrees:
-0.517 mm). A chain whose folded solid is still not valid (a zero-length leg, or
-legs that cross after folding) also raises `ValueError` instead of exporting a
-broken solid (ADR 0064).
+**Leg lengths, inside radius, and bend limits.** The flange lengths are
+straight-leg lengths: each folded leg keeps its flat length and the bend is
+added at the corner. The folded bend has the stated inside radius on its
+inside surface and `inside_radius + t` outside (ADR 0075), so a single 90
+degree bend folds to the bounding box
+`(flange_a + inside_radius + t, width, flange_b + inside_radius + t)`. The
+k-factor sets only the flat pattern: the developed length is
+`sum(flanges) + sum(bend allowances)` with each allowance taken at the neutral
+radius `inside_radius + k_factor * t`. The folded volume is therefore not the
+blank volume; it is `t * width * (sum(flanges) + sum(radians(angle) *
+(inside_radius + t/2)))` before holes. Folded parts from versions before ADR
+0075 had their bends at the neutral radius: with the same inputs, each 90
+degree corner now moves the next leg outward by `(0.5 - k_factor) * t` along
+both axes (0.18 mm for t = 3, k = 0.44), while the flat pattern and
+`bends.json` are unchanged. A bend is rejected unless `0 < angle_deg <= 180`,
+`inside_radius >= 0`, `inside_radius + k_factor * t >= 0`, and the outside arc
+`(inside_radius + t) * radians(angle_deg)` is at least 1e-4 mm (the kernel
+cannot build a shorter one); the `ValueError` names the bend index and, for a
+short arc, the smallest angle that works. An inside radius of 0 is a sharp
+inside corner, and a 180 degree bend at radius 0 is a closed hem. A chain whose
+legs overlap after folding, or whose folded solid is otherwise not valid,
+raises `ValueError` instead of exporting a broken solid (ADR 0064, ADR 0075).
 
 **Coordinate frames.** The flat pattern is width-centred (`x in [0, developed]`,
 `y in [-width/2, +width/2]`). The folded solid puts the base flange's lower fibre
