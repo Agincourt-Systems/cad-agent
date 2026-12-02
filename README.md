@@ -239,7 +239,8 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
     "objects": {"obj.plate": {"bbox.size": [0, 0, 0], "bbox.min": [5, 0, 0], "...": "..."}},
     "objects_added": ["obj.tab"], "objects_removed": [],
     "features": {"added": [], "removed": [],
-                 "changed": {"feat.hole": {"center": {"left": [10, 0, 0], "right": [12, 0, 0]}}}},
+                 "changed": {"feat.hole": {"center": {"left": [10, 0, 0], "right": [12, 0, 0]}}},
+                 "renumbered": {}},
     "checks": {"changed": {"width": {"left": "pass", "right": "fail"}}, "added": [], "removed": []}
   },
   "summary": {"identical": false, "tolerance": {"relative": 1e-06, "absolute": 1e-06},
@@ -256,9 +257,26 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   metric present on only one side is listed in `one_sided` instead.
 - `changes.features.changed` lists only features whose record differs, with
   each differing field's left and right value (`null` where a field is
-  absent). Detected feature ids (`feat.auto_*`) are numbered in detection
-  order, so an edit that adds faces can show a renumbered feature as removed
-  plus added.
+  absent).
+- Features are paired across the runs before they are compared (ADR 0071).
+  A feature with an authored id is paired by id. A detected feature
+  (`detected: true` and an id starting `feat.auto_`) is numbered in
+  detection order, so it is paired by geometry instead: same `kind`, same
+  `source_object`, and `center`, `normal`, `axis` (up to sign), `diameter`,
+  and `width` each equal within the tolerance below; the nearest candidate
+  wins, each feature pairs once, and ties go to the lower ids. An added hole
+  that renumbers the others therefore shows as one entry in `added`, and
+  `changes.features.renumbered` maps each renumbered left id to its right
+  id. A renumbering alone is not a change. `changed` is keyed by the left
+  id, and other facts (`through`, `depth`, `area`) are reported there.
+- Detected features that geometry does not pair are then paired by id
+  (same id, `kind`, and `source_object`), as before ADR 0071. A part moved
+  by a parameter edit, or a plate whose faces moved when it was resized,
+  therefore shows each moved feature once under `changed` with its left and
+  right `center`. Only a feature that both moved and was renumbered is
+  removed plus added. When an edit adds a feature that is detected first
+  and also moves the others, the id pass can pair a feature with the one
+  that took its number, as id pairing always could.
 - `changes.checks` is `null` when either run has no `checks.json`
   (`summary.checks_compared` is then `false`).
 - `summary.identical` is true exactly when every count in `summary.counts`
@@ -266,7 +284,10 @@ multimodal agents can inspect the rendered contact sheet and shaded CAD image.
   changed status, and every compared number agrees within
   `math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)`.
 - A run directory without `spatial.json` prints
-  `{"status": "error", "message": ...}` naming it, and exits 2.
+  `{"status": "error", "message": ...}` naming it, and exits 2. So does a
+  vector metric (or a `bbox.min`/`bbox.max` used for `bbox.center`) that is
+  not three finite numbers; the message names the object, metric, and run
+  (ADR 0072).
 
 ## Requirement check types
 
@@ -366,7 +387,10 @@ comparing something:
 
 - A malformed check (a missing key, a wrong shape, a feature without the
   property the check needs, a kernel error) fails alone with an `error`, and
-  the other checks still evaluate. An entry with no `id` is reported as
+  the other checks still evaluate. A feature `center` or `axis` that
+  `feature_alignment` or the `min_web` rule reads must be three finite
+  numbers; anything else (two components, a boolean, a string, NaN) is such
+  an `error`, naming the feature and field (ADR 0072). An entry with no `id` is reported as
   `check[<position>]`.
 - Every check is validated against the key table below before it runs
   (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
@@ -530,6 +554,15 @@ publish("tower", tower,
 # or, with build123d RigidJoints defined on the shapes:
 publish("tower", tower, mate=mate(to="base", joint="plug", target_joint="socket"))
 ```
+
+A placement position or orientation, a mate frame given as a sequence or
+`{"position": ...}` mapping, and a synthetic publication's `bbox.min` and
+`bbox.max` must each be three finite numbers (ADR 0072); a 2-component
+vector is not padded with zero. A bad value in a part's own placement or
+bounding box fails the run (`status: "error"`, exit 1) with a `ValueError`
+in `diagnostics.json` `errors` that names the part and field. A bad mate
+frame gives a `mate_failed` warning naming them and leaves the part
+unplaced, like every other mate failure.
 
 Mates resolve to ordinary placements (chains allowed, any publish order), the
 declared relationship is recorded on the spatial object, and cross-part checks

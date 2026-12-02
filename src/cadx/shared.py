@@ -6,17 +6,58 @@ keeping a private copy.
 
 from __future__ import annotations
 
-from math import sqrt
+from collections.abc import Iterable, Mapping
+from math import isfinite, sqrt
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
 
 def vector_from(value: Any) -> list[float]:
-    """Convert build123d vector-like values into plain JSON numbers."""
+    """Convert build123d vector-like values into plain JSON numbers.
+
+    For kernel values already known to be 3-vectors: a longer sequence is
+    truncated and nothing is validated. Use :func:`require_vector3` for a
+    vector that came from a user.
+    """
 
     if isinstance(value, (list, tuple)):
         return [float(value[0]), float(value[1]), float(value[2])]
     return [float(value.X), float(value.Y), float(value.Z)]
+
+
+def require_vector3(value: Any, name: str) -> list[float]:
+    """Return a user-supplied 3-vector as ``[x, y, z]`` floats (ADR 0072).
+
+    ``value`` is an object with ``X``, ``Y``, ``Z`` (a build123d ``Vector``) or
+    any iterable except a string, bytes, or mapping (list, tuple, numpy
+    array). ``name`` says which field it is, for example
+    ``"object 'arm' placement position"``; it starts the error message.
+
+    Raises ``ValueError`` naming the field, the reason, and the value received
+    when ``value`` is not such an object, does not have exactly three
+    components, or has a component that is a ``bool``, not a real number, NaN,
+    or infinite. Units are the caller's (mm for positions).
+    """
+
+    def reject(reason: str) -> ValueError:
+        return ValueError(f"{name} must be 3 finite numbers [x, y, z]: {reason}; got {value!r}")
+
+    if all(hasattr(value, axis) for axis in ("X", "Y", "Z")):
+        components = [value.X, value.Y, value.Z]
+    elif isinstance(value, Iterable) and not isinstance(value, (str, bytes, Mapping)):
+        components = list(value)
+    else:
+        raise reject("not a sequence")
+    if len(components) != 3:
+        raise reject(f"{len(components)} components")
+    for component in components:
+        # bool is an int subclass, so ``True`` would otherwise pass as 1.0.
+        if isinstance(component, bool) or not isinstance(component, Real):
+            raise reject(f"{component!r} is not a number")
+        if not isfinite(component):
+            raise reject(f"{component!r} is not finite")
+    return vector_from(components)
 
 
 def resolve_export_path(run_dir: Path, export_path: str) -> Path:

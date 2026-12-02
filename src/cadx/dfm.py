@@ -26,7 +26,7 @@ from itertools import pairwise
 from math import sqrt
 from typing import Any
 
-from cadx.shared import object_index, point_segment_distance
+from cadx.shared import object_index, point_segment_distance, require_vector3
 
 
 # Default rule limits as a multiple of material thickness.
@@ -222,13 +222,17 @@ def _flat_edge_clearance(
 
 
 def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | None:
-    """Edge-to-edge gap (the web) between two features' centers."""
+    """Edge-to-edge gap (the web) between two features' centers.
 
-    center_a = feature_a.get("center")
-    center_b = feature_b.get("center")
-    if not center_a or not center_b:
+    ``None`` when either center is absent. A center that is present but not
+    three finite numbers raises ``ValueError`` naming the feature (ADR 0072).
+    """
+
+    if not feature_a.get("center") or not feature_b.get("center"):
         return None
-    distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b, strict=False)))
+    center_a = require_vector3(feature_a["center"], f"feature {feature_a.get('id')!r} center")
+    center_b = require_vector3(feature_b["center"], f"feature {feature_b.get('id')!r} center")
+    distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b, strict=True)))
     return distance - _half_extent(feature_a) - _half_extent(feature_b)
 
 
