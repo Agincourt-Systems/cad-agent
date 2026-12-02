@@ -18,7 +18,7 @@ from typing import Any
 from cadx.check_refs import SpatialFactsError
 from cadx.dfm import evaluate_manufacturability
 from cadx.feature_checks import check_feature_alignment, check_feature_count, check_feature_dimension
-from cadx.files import RequirementsFileError, check_run_dir, read_json, write_json
+from cadx.files import RequirementsFileError, check_run_dir, find_non_finite, read_json, write_json
 from cadx.mass_checks import check_center_of_mass, check_stability
 from cadx.object_checks import (
     check_bend,
@@ -169,7 +169,21 @@ def _evaluate_check(
         invalid = validate_check(check)
         if invalid is not None:
             return {"id": check["id"], "type": check["type"], "status": "fail", "error": invalid}
-        return _dispatch_check(spatial, check, run_dir, timeout)
+        result = _dispatch_check(spatial, check, run_dir, timeout)
+        # ADR 0084: finite inputs can still overflow (a distance between
+        # coordinates near the float limit). The strict writer would refuse
+        # the whole checks.json, so the record that holds the number fails
+        # here instead and the value is left out.
+        non_finite = find_non_finite(result)
+        if non_finite is not None:
+            return {
+                "id": check["id"],
+                "type": check["type"],
+                "status": "fail",
+                "error": f"check produced a non-finite number: {non_finite[0]} is {non_finite[1]!r}; "
+                "JSON cannot record it",
+            }
+        return result
     except SpatialFactsError as exc:
         # The message already names spatial.json; the generic prefix would hide it.
         return {"id": check["id"], "type": check["type"], "status": "fail", "error": str(exc)}

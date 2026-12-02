@@ -249,7 +249,10 @@ or an overflowing literal such as `1e999` is rejected when read, exit 1
 objects[0].mass_properties.volume is NaN; an older cadx wrote it, or it was
 edited`, followed by the command that rewrites the file (`cadx inspect
 RUN_DIR` for `spatial.json`, `cadx evaluate` for `checks.json`, `cadx bom`
-for `bom.json`, `cadx run` for `diagnostics.json` and `bends.json`).
+for `bom.json`, `cadx run` for `diagnostics.json` and `bends.json`). A check
+whose own arithmetic overflows (a clearance between coordinates near the
+float limit) fails alone with `check produced a non-finite number`, and the
+other checks are recorded.
 
 ### Detected features in `spatial.json`
 

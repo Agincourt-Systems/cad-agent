@@ -231,3 +231,15 @@ Failure:
 - **Not done.** Publish keywords (`publish_feature`, `publish`,
   `publish_part_meta`) are not validated at the design line; the run fails
   at the write instead, with a JSON path rather than the design line.
+
+## Addendum (2026-12-02, coordinator): the check-boundary hook
+
+The hook of decision 3 is in `evaluate._evaluate_check`: a record returned by
+a check function that holds a non-finite number is replaced by a failed
+record for that check, with the error `check produced a non-finite number:
+observed is inf; JSON cannot record it`, and the other records are written.
+The clearance between boxes at `x = -1e308` and `x = 1e308` now fails alone
+(`tests/test_check_record_overflow.py`, red before the change with the
+"cannot write" error above). Sub-checks of a parametric set pass through the
+same function. The "partly met" criterion is met.
+
