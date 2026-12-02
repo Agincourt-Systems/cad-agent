@@ -260,8 +260,10 @@ other checks are recorded.
 part's STEP export (`detected: true`): planar datums, slots, and full
 cylinders and cones. A `slot` is an obround through slot found from its two
 half-cylinder ends in any pose, with `center`, `axis` (its length direction),
-`width`, and `length` (overall, end to end), in mm. A full cylinder carries
-`convex` (ADR 0066):
+`width`, and `length` (overall, end to end), in mm. `hole_to_edge` measures a
+slot that runs diagonally at its true reach toward each edge,
+`(length - width) / 2 * |u| + width / 2` for direction component `u`. A full
+cylinder carries `convex` (ADR 0066):
 
 - `cylindrical_boss` (`convex: true`): material inside the surface, with
   `height` (axial length, mm) and `through: false`.

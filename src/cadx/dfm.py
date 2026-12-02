@@ -97,19 +97,51 @@ def _half_extent_along(feature: dict[str, Any], axis: int) -> float:
 
     A hole is circular, so its half-extent is the radius along every axis. A
     detected slot is elongated along its ``axis`` (the inspector records the
-    elongation direction there) with ``length`` along that axis and ``width``
-    across it, so edge clearance must subtract the correct one per axis.
+    unit elongation direction there) with ``length`` along that direction and
+    ``width`` across it. An obround reaches ``(length - width) / 2 * |u| +
+    width / 2`` along a coordinate axis, where ``u`` is that component of the
+    unit direction: ``length / 2`` along the slot, ``width / 2`` across it,
+    and in between for a slot that runs diagonally (detected in any pose
+    since LOG 2026-12-02, D15).
     """
 
     kind = feature.get("kind")
     if kind == _HOLE and feature.get("diameter") is not None:
         return float(feature["diameter"]) / 2.0
     if kind == "slot":
-        if axis == _axis_index(feature) and feature.get("length") is not None:
-            return float(feature["length"]) / 2.0
-        if feature.get("width") is not None:
-            return float(feature["width"]) / 2.0
+        length, width = feature.get("length"), feature.get("width")
+        direction = _slot_direction(feature)
+        if direction is not None and length is not None and width is not None:
+            return (float(length) - float(width)) / 2.0 * abs(direction[axis]) + float(width) / 2.0
+        # A slot along a principal axis, or one without a usable direction:
+        # the exact half length or half width, as before the diagonal case.
+        if axis == _axis_index(feature) and length is not None:
+            return float(length) / 2.0
+        if width is not None:
+            return float(width) / 2.0
     return 0.0
+
+
+def _slot_direction(feature: dict[str, Any]) -> list[float] | None:
+    """Unit elongation direction of a slot that runs off the coordinate axes.
+
+    ``None`` for a direction along X, Y, or Z (within 1e-9), so those slots
+    keep the exact ``length / 2`` and ``width / 2`` their records always gave,
+    and for an ``axis`` that is absent, not three numbers, or zero.
+    """
+
+    axis = feature.get("axis")
+    if not isinstance(axis, (list, tuple)) or len(axis) != 3:
+        return None
+    if any(isinstance(component, bool) or not isinstance(component, (int, float)) for component in axis):
+        return None
+    norm = sqrt(sum(float(component) ** 2 for component in axis))
+    if not norm > 0.0 or norm == float("inf"):
+        return None
+    unit = [float(component) / norm for component in axis]
+    if max(abs(component) for component in unit) >= 1.0 - 1e-9:
+        return None
+    return unit
 
 
 def _thickness_axis(obj: dict[str, Any]) -> int | None:
