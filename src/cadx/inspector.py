@@ -269,6 +269,7 @@ def _end_is_open(
     offset: float,
     radius: float,
     faces_decide: Callable[[], bool | None] | None = None,
+    closes_inward: Callable[[], bool] | None = None,
 ) -> bool:
     """True when there is no material just beyond one end of a cylinder.
 
@@ -282,6 +283,12 @@ def _end_is_open(
     cost. For the others, ``faces_decide`` (a call of the
     :func:`_end_topology` test) gives the answer when it can; the classifier
     answers only when it returns ``None``.
+
+    The probes see only the first 1e-3 mm beyond the end, where a ball end
+    or a point sharper than 90 degrees has not yet left the wall by 1e-3 mm.
+    An end they call open is therefore closed when ``closes_inward`` (a call
+    of the :func:`_end_closure` test) finds the surface beyond it coming
+    inside the circle.
     """
 
     unit = _unit(axis)
@@ -297,9 +304,8 @@ def _end_is_open(
     if not probes:
         return True
     decided = None if faces_decide is None else faces_decide()
-    if decided is not None:
-        return decided
-    return not any(inside(point) for point in probes)
+    is_open = decided if decided is not None else not any(inside(point) for point in probes)
+    return is_open and not (closes_inward is not None and closes_inward())
 
 
 def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float, float], bool | None] | None:
@@ -335,42 +341,22 @@ def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float,
         return None
 
     from OCP.BRep import BRep_Tool
-    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
-    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d
     from OCP.GeomLProp import GeomLProp_SLProps
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopExp import TopExp, TopExp_Explorer
-    from OCP.TopoDS import TopoDS
-    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    from OCP.TopAbs import TopAbs_REVERSED
 
-    faces_of_edge = TopTools_IndexedDataMapOfShapeListOfShape()
-    TopExp.MapShapesAndAncestors_s(solids[0].wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of_edge)
+    faces_of_edge = _faces_of_edges(solids)
 
     def verdict(face: Any, center: list[float], axis: list[float], offset: float, radius: float) -> bool | None:
         unit = _unit(axis)
         outward = [u if offset >= 0 else -u for u in unit]
         ring = radius - min(_END_PROBE_OFFSET, radius / 2)
         probe_deg = degrees(atan2(_END_PROBE_OFFSET, ring - radius))
-        covered = 0.0
+        across = _faces_across_end(faces_of_edge, face, center, unit, offset, radius)
+        if across is None:
+            return None
         verdicts: set[bool] = set()
-        explorer = TopExp_Explorer(face.wrapped, TopAbs_EDGE)
-        while explorer.More():
-            edge = TopoDS.Edge_s(explorer.Current())
-            explorer.Next()
-            curve = BRepAdaptor_Curve(edge)
-            if curve.GetType() != GeomAbs_Circle:
-                continue  # the seam, or an end that is not a circle
-            circle = curve.Circle()
-            along = _dot([e - c for e, c in zip(vector_from(circle.Location().Coord()), center, strict=True)], unit)
-            if abs(along - offset) > _END_EDGE_TOLERANCE or abs(circle.Radius() - radius) > _END_EDGE_TOLERANCE:
-                continue  # the other end
-            covered += curve.LastParameter() - curve.FirstParameter()
-            # First/Last, not iteration: iterating an OCP list costs 0.3 ms.
-            ancestors = faces_of_edge.FindFromKey(edge)
-            if ancestors.Size() != 2:  # pragma: no cover - an edge of a valid solid bounds exactly two faces
-                return None
-            first = ancestors.First()
-            other = TopoDS.Face_s(ancestors.Last() if first.IsSame(face.wrapped) else first)
+        for edge, other in across:
             pcurve = BRepAdaptor_Curve2d(edge, other)
             # The bare surface, not BRepGProp_Face: that one computes the
             # face's parametric bounds over every wire, and the plate face
@@ -392,11 +378,167 @@ def _end_topology(shape: Any) -> Callable[[Any, list[float], list[float], float,
                 if abs(theta - probe_deg) <= _END_TOPOLOGY_MARGIN_DEG:
                     return None
                 verdicts.add(theta < probe_deg)
-        if covered < 2 * pi - _FULL_TURN_TOLERANCE or len(verdicts) != 1:
+        if len(verdicts) != 1:
             return None
         return verdicts.pop()
 
     return verdict
+
+
+def _faces_of_edges(solids: list[Any]) -> Any:
+    """OCCT map from each edge of some build123d solids to the faces it
+    bounds."""
+
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    faces_of_edge = TopTools_IndexedDataMapOfShapeListOfShape()
+    for solid in solids:
+        # Adds to the map; it does not clear it.
+        TopExp.MapShapesAndAncestors_s(solid.wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of_edge)
+    return faces_of_edge
+
+
+def _faces_across_end(
+    faces_of_edge: Any, face: Any, center: list[float], unit: list[float], offset: float, radius: float
+) -> list[tuple[Any, Any]] | None:
+    """Each circle edge of a cylindrical face at one end, with the face on
+    its other side; ``None`` unless those edges make one full circle.
+
+    ``center`` is the cylinder's mid-depth axis point, ``unit`` its unit
+    axis, ``offset`` the signed axial distance to the end, and ``radius``
+    the cylinder radius (mm). An edge belongs to the end when its centre and
+    radius agree within ``_END_EDGE_TOLERANCE``.
+    """
+
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    covered = 0.0
+    across = []
+    explorer = TopExp_Explorer(face.wrapped, TopAbs_EDGE)
+    while explorer.More():
+        edge = TopoDS.Edge_s(explorer.Current())
+        explorer.Next()
+        curve = BRepAdaptor_Curve(edge)
+        if curve.GetType() != GeomAbs_Circle:
+            continue  # the seam, or an end that is not a circle
+        circle = curve.Circle()
+        along = _dot([e - c for e, c in zip(vector_from(circle.Location().Coord()), center, strict=True)], unit)
+        if abs(along - offset) > _END_EDGE_TOLERANCE or abs(circle.Radius() - radius) > _END_EDGE_TOLERANCE:
+            continue  # the other end
+        covered += curve.LastParameter() - curve.FirstParameter()
+        if not faces_of_edge.Contains(edge):
+            return None  # a face outside every solid, as in a bare shell
+        # First/Last, not iteration: iterating an OCP list costs 0.3 ms.
+        ancestors = faces_of_edge.FindFromKey(edge)
+        if ancestors.Size() != 2:  # pragma: no cover - an edge of a valid solid bounds exactly two faces
+            return None
+        first = ancestors.First()
+        across.append((edge, TopoDS.Face_s(ancestors.Last() if first.IsSame(face.wrapped) else first)))
+    if covered < 2 * pi - _FULL_TURN_TOLERANCE:
+        return None
+    return across
+
+
+def _end_closure(shape: Any) -> Callable[[Any, list[float], list[float], float, float], bool]:
+    """Return a test of whether the surface beyond a hole's end comes inside
+    the end circle, which closes the end (ADR 0066; LOG.md 2026-12-01, the
+    ball-end and sharp-point item).
+
+    The rule: an end is closed when every face across its end circle is a
+    cone, sphere, or torus about the hole's axis that lies wholly beyond the
+    end and within the circle's radius of the axis. Such a face comes inside
+    the circle, to the axis (a ball end, a drill point of any angle) or to a
+    narrower circle (a fillet down to a floor, a conical step down to a
+    narrower bore, a taper), and the cylinder ends there as it ends on a flat
+    floor or an annular shoulder. A face that grows past the circle (a
+    countersink, a filleted mouth, a spherical cavity) or any other face (a
+    cross bore, a plane around the circle) does not close the end.
+
+    The probes of :func:`_end_is_open` answer the question 1e-3 mm beyond
+    the end, where a surface that leaves the wall tangentially, or at less
+    than 45 degrees to the axis, has not yet reached the ring they test.
+    This test looks at the whole face instead.
+
+    The returned test takes the hole's cylindrical face, its mid-depth axis
+    point, axis, the signed axial offset of the end, and the radius (mm), and
+    gives True when the end is closed this way. It holds for shapes of
+    several solids: the face across the circle is in the hole's own solid,
+    and another solid can only add material.
+    """
+
+    faces_of_edge = _faces_of_edges(shape.solids())
+
+    def closes_inward(face: Any, center: list[float], axis: list[float], offset: float, radius: float) -> bool:
+        unit = _unit(axis)
+        across = _faces_across_end(faces_of_edge, face, center, unit, offset, radius)
+        if across is None:
+            return False
+        outward = [u if offset >= 0 else -u for u in unit]
+        end_center = [c + offset * u for c, u in zip(center, unit, strict=True)]
+        return all(_inside_beyond(other, end_center, outward, radius) for _, other in across)
+
+    return closes_inward
+
+
+def _inside_beyond(face: Any, end_center: list[float], outward: list[float], radius: float) -> bool:
+    """True when a ``TopoDS_Face`` is a cone, sphere, or torus about the line
+    through ``end_center`` along ``outward`` (a unit vector) that lies beyond
+    the plane through ``end_center``, within ``radius`` (mm) of the line, and
+    somewhere inside ``radius``. See :func:`_end_closure`.
+    """
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus
+
+    adaptor = BRepAdaptor_Surface(face)
+    surface_type = adaptor.GetType()
+    if surface_type == GeomAbs_Cone:
+        # A right circular cone holds no circles but those about its own
+        # axis, so this one is about the hole's axis. Its radius and axial
+        # position are linear in v (see _cone_feature), so the two v bounds
+        # bound the face.
+        cone = adaptor.Cone()
+        origin = vector_from(cone.Location().Coord())
+        direction = vector_from(cone.Axis().Direction().Coord())
+        semi_angle = cone.SemiAngle()
+        _, _, v_min, v_max = BRepTools.UVBounds_s(face)
+        ends = [
+            (
+                cone.RefRadius() + v * sin(semi_angle),
+                _dot([o + v * cos(semi_angle) * d - e for o, d, e in zip(origin, direction, end_center, strict=True)], outward),
+            )
+            for v in (v_min, v_max)
+        ]
+        beyond_and_within = all(along >= -_END_EDGE_TOLERANCE and rho <= radius + _END_EDGE_TOLERANCE for rho, along in ends)
+        return beyond_and_within and any(rho < radius - _END_EDGE_TOLERANCE for rho, _ in ends)
+    if surface_type == GeomAbs_Torus:
+        # A torus also holds circles about other lines, its meridians: a bore
+        # can run end-on into a toroidal bend.
+        torus = adaptor.Torus()
+        offset = [p - e for p, e in zip(vector_from(torus.Location().Coord()), end_center, strict=True)]
+        along = _dot(offset, outward)
+        off_line = sqrt(max(_dot(offset, offset) - along * along, 0.0))
+        if not _axes_parallel(vector_from(torus.Axis().Direction().Coord()), outward) or off_line > _END_EDGE_TOLERANCE:
+            return False
+    elif surface_type != GeomAbs_Sphere:
+        return False
+    # A sphere through a circle about the axis is centred on the axis. A
+    # sphere or torus face cannot stay at one radius from its axis, so one
+    # that fits within the radius comes inside it. Its box in a frame along
+    # the axis bounds it.
+    from build123d import Face, Plane
+
+    frame = Plane(origin=tuple(end_center), z_dir=tuple(outward))
+    box = _bbox_dict(frame.to_local_coords(Face(face)).bounding_box())
+    reach = max(abs(value) for value in (*box["min"][:2], *box["max"][:2]))
+    return box["min"][2] >= -_END_EDGE_TOLERANCE and reach <= radius + _END_EDGE_TOLERANCE
 
 
 def _cylinder_of(face: Any) -> tuple[list[float], list[float], float] | None:
@@ -672,6 +814,7 @@ def _detected_topology_features(
     # (ADR 0066).
     inside: _MaterialTest | None = None
     topology: Callable[[Any, list[float], list[float], float, float], bool | None] | None = None
+    closure: Callable[[Any, list[float], list[float], float, float], bool] | None = None
 
     for face in shape.faces():
         geom_type = str(getattr(face, "geom_type", ""))
@@ -725,9 +868,10 @@ def _detected_topology_features(
             convex = _is_convex(face, axis, axis_position)
             through = False
             if not convex:
-                if inside is None:
+                if inside is None or closure is None:
                     inside = _MaterialTest(shape)
                     topology = _end_topology(shape)
+                    closure = _end_closure(shape)
                 through = all(
                     _end_is_open(
                         inside,
@@ -736,6 +880,7 @@ def _detected_topology_features(
                         sense * extent / 2,
                         radius,
                         None if topology is None else partial(topology, face, center, axis, sense * extent / 2, radius),
+                        partial(closure, face, center, axis, sense * extent / 2, radius),
                     )
                     for sense in (1.0, -1.0)
                 )

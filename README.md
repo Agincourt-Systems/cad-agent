@@ -237,7 +237,13 @@ cylinders and cones. A full cylinder carries `convex` (ADR 0066):
 - `cylindrical_hole` (`convex: false`): material around it, at any depth.
   `through: true` means the hole is open at both ends, so a hole through one
   flange of a larger part is through. A hole that is not through (blind, or
-  the wide bore of a counterbore, which ends on its shoulder) has `depth` (mm).
+  the wide bore of a counterbore, which ends on its shoulder) has `depth` (mm),
+  the length of its cylinder. An end is closed by a flat floor or shoulder, and
+  by a cone, sphere, or torus about the hole's axis that comes inside the
+  bore's radius without first growing past it: a ball end, a drill point of
+  any angle, a filleted floor, or a conical step down to a narrower bore. A
+  countersink, a filleted mouth, a cross bore, or a cavity wider than the bore
+  leaves the end open.
 
 A full conical face (a countersink, a chamfered bore or boss, a taper) is a
 `conical_hole` (`convex: false`, with `depth`) or a `conical_boss`
