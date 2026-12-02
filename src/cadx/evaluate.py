@@ -1192,7 +1192,14 @@ def _resolve_point(spatial: dict[str, Any], spec: Any) -> tuple[list[float] | No
             bbox = obj.get("bbox")
             if not bbox or "min" not in bbox or "max" not in bbox:
                 return None, f"object {parts[1]!r} has no bbox for center"
-            return [(low + high) / 2 for low, high in zip(bbox["min"], bbox["max"], strict=False)], None
+            # ADR 0072: a short or non-numeric corner is a named error, not a
+            # midpoint with a coordinate missing.
+            try:
+                low_corner = require_vector3(bbox["min"], f"object {parts[1]!r} bbox.min")
+                high_corner = require_vector3(bbox["max"], f"object {parts[1]!r} bbox.max")
+            except ValueError as exc:
+                return None, str(exc)
+            return [(low + high) / 2 for low, high in zip(low_corner, high_corner, strict=True)], None
         try:
             value = _resolve_dimension(spatial, spec)
         except (KeyError, ValueError, IndexError, TypeError) as exc:
@@ -1275,7 +1282,7 @@ def _point_in_cone(
     """
 
     vector = [point[axis] - apex[axis] for axis in range(3)]
-    along = sum(component * unit for component, unit in zip(vector, axis_unit, strict=False))
+    along = sum(component * unit for component, unit in zip(vector, axis_unit, strict=True))
     if along <= 0:
         return False, True, None
     length = sqrt(sum(component * component for component in vector))

@@ -88,6 +88,8 @@ def _with_bbox_size(obj: dict[str, Any]) -> dict[str, Any]:
 
     bbox = obj.setdefault("bbox", {})
     if "size" not in bbox and "min" in bbox and "max" in bbox:
+        # Reads a diagnostics.json of any age, so a malformed bbox is kept as it is
+        # rather than failing the inspection (ADR 0072 classification).
         bbox["size"] = [max_v - min_v for min_v, max_v in zip(bbox["min"], bbox["max"], strict=False)]
     return obj
 
@@ -132,7 +134,7 @@ def _center_from_bbox(bbox: dict[str, list[float]]) -> list[float]:
 
     return [
         (min_value + max_value) / 2
-        for min_value, max_value in zip(bbox["min"], bbox["max"], strict=False)
+        for min_value, max_value in zip(bbox["min"], bbox["max"], strict=True)
     ]
 
 
@@ -168,7 +170,7 @@ def _unit(vector: list[float]) -> list[float]:
 
 
 def _dot(left: list[float], right: list[float]) -> float:
-    return sum(a * b for a, b in zip(left, right, strict=False))
+    return sum(a * b for a, b in zip(left, right, strict=True))
 
 
 def _perpendicular_basis(unit: list[float]) -> tuple[list[float], list[float]]:
@@ -207,7 +209,7 @@ def _is_convex(face: Any, axis: list[float], origin: list[float] | None = None) 
     unit = _unit(axis)
     offset = [p - o for p, o in zip(point, origin, strict=True)]
     along = _dot(offset, unit)
-    radial = [component - along * u for component, u in zip(offset, unit, strict=False)]
+    radial = [component - along * u for component, u in zip(offset, unit, strict=True)]
     return _dot(normal, radial) > 0
 
 
@@ -230,7 +232,7 @@ def _material_test(shape: Any) -> Callable[[list[float]], bool]:
 
     def inside(point: list[float]) -> bool:
         for bbox, classifier in solids:
-            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"], strict=False)):
+            if any(not low - 1e-6 <= value <= high + 1e-6 for value, low, high in zip(point, bbox["min"], bbox["max"], strict=True)):
                 continue
             classifier.Perform(gp_Pnt(*point), 1e-6)
             if classifier.State() == TopAbs_IN or classifier.IsOnAFace():
@@ -255,12 +257,12 @@ def _end_is_open(
 
     unit = _unit(axis)
     distance = offset + (_END_PROBE_OFFSET if offset >= 0 else -_END_PROBE_OFFSET)
-    base = [c + distance * u for c, u in zip(center, unit, strict=False)]
+    base = [c + distance * u for c, u in zip(center, unit, strict=True)]
     first, second = _perpendicular_basis(unit)
     ring = radius - min(_END_PROBE_OFFSET, radius / 2)
     for step in range(_END_PROBE_COUNT):
         angle = 2 * pi * step / _END_PROBE_COUNT
-        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=False)]):
+        if inside([b + ring * (cos(angle) * f + sin(angle) * s) for b, f, s in zip(base, first, second, strict=True)]):
             return False
     return True
 
@@ -364,7 +366,7 @@ def _countersink_target(
 def _axes_parallel(axis_a: list[float], axis_b: list[float]) -> bool:
     """True when two direction vectors point along the same line (either sense)."""
 
-    dot = sum(a * b for a, b in zip(axis_a, axis_b, strict=False))
+    dot = sum(a * b for a, b in zip(axis_a, axis_b, strict=True))
     norm_a = sqrt(sum(a * a for a in axis_a))
     norm_b = sqrt(sum(b * b for b in axis_b))
     if norm_a == 0 or norm_b == 0:
@@ -390,8 +392,8 @@ def _same_axis_line(cyl_a: dict[str, Any], cyl_b: dict[str, Any]) -> bool:
     if norm == 0:
         return False
     unit = [component / norm for component in axis]
-    delta = [pa - pb for pa, pb in zip(cyl_a["axis_pos"], cyl_b["axis_pos"], strict=False)]
-    along = sum(d * u for d, u in zip(delta, unit, strict=False))
+    delta = [pa - pb for pa, pb in zip(cyl_a["axis_pos"], cyl_b["axis_pos"], strict=True)]
+    along = sum(d * u for d, u in zip(delta, unit, strict=True))
     perpendicular_squared = sum(d * d for d in delta) - along * along
     return sqrt(max(perpendicular_squared, 0.0)) <= 1e-3
 
@@ -715,14 +717,14 @@ def _center_distance(explicit_center: list[float], detected: dict[str, Any]) -> 
     """
 
     detected_center = detected["center"]
-    delta = [explicit_c - detected_c for explicit_c, detected_c in zip(explicit_center, detected_center, strict=False)]
+    delta = [explicit_c - detected_c for explicit_c, detected_c in zip(explicit_center, detected_center, strict=True)]
     on_axis_line = detected.get("kind") in _AXIAL_KINDS or detected.get("kind") in _CONICAL_KINDS
     axis = _coerce_point(detected.get("axis")) if on_axis_line else None
     if axis is not None:
         length = sqrt(sum(component * component for component in axis))
         if length > 0:
             unit = [component / length for component in axis]
-            axial = sum(d * a for d, a in zip(delta, unit, strict=False))
+            axial = sum(d * a for d, a in zip(delta, unit, strict=True))
             radial_squared = sum(d * d for d in delta) - axial * axial
             return sqrt(max(radial_squared, 0.0))
     return sqrt(sum(d * d for d in delta))

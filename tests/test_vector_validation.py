@@ -310,3 +310,43 @@ def test_bad_mate_frame_is_a_mate_failed_warning_naming_the_field(tmp_path, fram
     assert field in warning["message"]
     arm = next(obj for obj in diagnostics["published"] if obj["label"] == "arm")
     assert "placement" not in arm
+
+
+# --- obj.<label>.center point references (coordinator follow-up to ADR 0072) ---
+
+
+@pytest.mark.parametrize("corner", ["min", "max"])
+def test_center_reference_rejects_a_short_bbox_corner(tmp_path, corner):
+    camera = {"id": "obj.cam", "label": "cam", "bbox": {"min": [0, 0, 0], "max": [2, 2, 2]}}
+    camera["bbox"][corner] = [1, 1]
+    check = {
+        "id": "sees",
+        "type": "view_cone",
+        "apex": "obj.cam.center",
+        "axis": [1, 0, 0],
+        "half_angle_deg": 30,
+        "targets": [[10, 0, 0]],
+    }
+
+    record = _evaluate(tmp_path, {"objects": [camera, _plate()], "features": []}, [check])["sees"]
+
+    assert record["status"] == "fail"
+    assert f"bbox.{corner}" in record["error"]
+    assert "'cam'" in record["error"]
+
+
+def test_center_reference_with_a_valid_bbox_is_the_midpoint(tmp_path):
+    camera = {"id": "obj.cam", "label": "cam", "bbox": {"min": [0, -1, -1], "max": [2, 1, 1]}}
+    check = {
+        "id": "sees",
+        "type": "view_cone",
+        "apex": "obj.cam.center",
+        "axis": [1, 0, 0],
+        "half_angle_deg": 30,
+        "targets": [[10, 0, 0]],
+    }
+
+    record = _evaluate(tmp_path, {"objects": [camera], "features": []}, [check])["sees"]
+
+    assert record["status"] == "pass"
+    assert record["apex"] == [1.0, 0.0, 0.0]
