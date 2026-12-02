@@ -7,13 +7,14 @@ returns one check record; a bad reference fails that check alone (ADR 0021).
 
 from __future__ import annotations
 
-from math import sqrt
+from math import isfinite, sqrt
+from numbers import Real
 from pathlib import Path
 from typing import Any, cast
 
 from cadx.check_refs import checked_object_index, numeric_expectation, numeric_status, resolve_dimension, spatial_list
 from cadx.files import read_json
-from cadx.shared import resolve_export_path
+from cadx.shared import require_vector3, resolve_export_path
 
 
 def _resolve_dimension_or_error(spatial: dict[str, Any], check: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
@@ -121,6 +122,22 @@ def check_scalar_target(spatial: dict[str, Any], check: dict[str, Any]) -> dict[
     }
 
 
+def _bbox_corners(obj: dict[str, Any]) -> tuple[list[float], list[float]]:
+    """Return an object's ``bbox`` ``(min, max)`` from ``spatial.json``.
+
+    Raises ``ValueError`` naming the object and corner when a corner is not
+    three finite numbers (ADR 0072), and ``KeyError`` when ``bbox`` or a
+    corner is missing.
+    """
+
+    bbox = obj["bbox"]
+    label = obj.get("label")
+    return (
+        require_vector3(bbox["min"], f"object {label!r} bbox.min"),
+        require_vector3(bbox["max"], f"object {label!r} bbox.max"),
+    )
+
+
 def _aabb_clearance(left: dict[str, Any], right: dict[str, Any]) -> float:
     """Compute axis-aligned bounding-box clearance between two objects.
 
@@ -129,10 +146,8 @@ def _aabb_clearance(left: dict[str, Any], right: dict[str, Any]) -> float:
     from `spatial.json` and cheap enough for the default evaluator path.
     """
 
-    left_min = left["bbox"]["min"]
-    left_max = left["bbox"]["max"]
-    right_min = right["bbox"]["min"]
-    right_max = right["bbox"]["max"]
+    left_min, left_max = _bbox_corners(left)
+    right_min, right_max = _bbox_corners(right)
     gaps = [
         max(right_min[axis] - left_max[axis], left_min[axis] - right_max[axis], 0)
         for axis in range(3)
@@ -266,13 +281,15 @@ def check_exact_clearance(run_dir: Path, check: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _aabb_overlaps(left_bbox: dict[str, list[float]], right_bbox: dict[str, list[float]]) -> bool:
-    """Whether two axis-aligned bounding boxes overlap with positive penetration."""
+def _aabb_overlaps(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Whether two objects' bounding boxes overlap with positive penetration."""
 
+    left_min, left_max = _bbox_corners(left)
+    right_min, right_max = _bbox_corners(right)
     for axis in range(3):
-        if left_bbox["max"][axis] <= right_bbox["min"][axis]:
+        if left_max[axis] <= right_min[axis]:
             return False
-        if right_bbox["max"][axis] <= left_bbox["min"][axis]:
+        if right_max[axis] <= left_min[axis]:
             return False
     return True
 
@@ -387,7 +404,7 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
             for right_index in range(left_index + 1, len(selected)):
                 left = selected[left_index]
                 right = selected[right_index]
-                if _aabb_overlaps(left["bbox"], right["bbox"]):
+                if _aabb_overlaps(left, right):
                     pairs.append([left["label"], right["label"]])
                     overlaps.append({"labels": [left["label"], right["label"]], "volume": None})
 
@@ -406,6 +423,40 @@ def check_interference(spatial: dict[str, Any], check: dict[str, Any], run_dir: 
     if errors:
         result["error"] = "; ".join(errors)
     return result
+
+
+def _finite(value: Any, name: str) -> float:
+    """Return ``value`` as a float, or raise ``ValueError`` naming ``name``.
+
+    Rejects booleans (``float(True)`` is 1), strings, and non-finite numbers,
+    which would match a bend by coincidence or put NaN into ``checks.json``.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not a number")
+    if not isfinite(value):
+        raise ValueError(f"{name} must be a finite number: {value!r} is not finite")
+    return float(value)
+
+
+def _bend_clause_matches(bends: list[tuple[int, dict[str, Any]]], key: str, wanted: float, tolerance: float) -> bool:
+    """Whether some bend row states ``key`` within ``tolerance`` of ``wanted``.
+
+    ``bends`` pairs each row with its index in ``bends.json``. A row without
+    the value (missing or null) never matches: reading it as 0 made ``angle:
+    0`` match every such row. A row that states 0 does match, since a sharp
+    bend has ``inside_radius`` 0 (ADR 0075). Raises ``ValueError`` naming the
+    row for a value that is not a finite number.
+    """
+
+    matched = False
+    for index, bend in bends:
+        value = bend.get(key)
+        if value is None:
+            continue
+        if abs(_finite(value, f"bends.json row {index} {key}") - wanted) <= tolerance:
+            matched = True
+    return matched
 
 
 def check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -448,19 +499,20 @@ def check_bend(run_dir: Path, check: dict[str, Any], spatial: dict[str, Any] | N
             "observed": {"count": 0, "bends": []},
         }
 
-    bends = table.get("bends", [])
+    # A non-finite clause would be echoed into ``expected`` as Infinity/NaN.
+    numeric = {key: _finite(check[key], f"bend {key}") for key in ("count", "angle", "inside_radius") if key in check}
+    tolerance = _finite(check.get("tolerance", 0), "bend tolerance")
+    indexed = list(enumerate(table.get("bends", [])))
     if label is not None:
-        bends = [bend for bend in bends if bend.get("label") == label]
-    tolerance = float(check.get("tolerance", 0))
+        indexed = [(index, bend) for index, bend in indexed if bend.get("label") == label]
+    bends = [bend for _, bend in indexed]
     passed = True
     if "count" in check:
-        passed = passed and len(bends) == check["count"]
-    if "angle" in check:
-        passed = passed and any(abs(float(bend.get("angle", 0)) - float(check["angle"])) <= tolerance for bend in bends)
-    if "inside_radius" in check:
-        passed = passed and any(
-            abs(float(bend.get("inside_radius", 0)) - float(check["inside_radius"])) <= tolerance for bend in bends
-        )
+        passed = passed and len(bends) == numeric["count"]
+    for key in ("angle", "inside_radius"):
+        # Every row is judged, so a malformed row fails even after a match.
+        if key in check and not _bend_clause_matches(indexed, key, numeric[key], tolerance):
+            passed = False
     if "direction" in check:
         passed = passed and any(bend.get("direction") == check["direction"] for bend in bends)
 

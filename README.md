@@ -343,7 +343,15 @@ error at its first evaluation (exit 1, with a traceback on stderr).
   Otherwise every pair uses bounding-box overlap, `method` is `aabb`, and the
   record adds `fallback_reason` and `objects_without_step`.
 - `center_of_mass` — a part or assembly center of mass at a target point/region.
+  The observed center of mass (for `stability` too), `expected`, `region.min`,
+  and `region.max` must each be three finite numbers, and `tolerance` must be
+  finite; anything else fails the check with an `error` naming the field
+  (ADR 0072).
 - `stability` — the projected center of mass lies inside a support polygon.
+  Each `support` point must be two finite numbers `[x, y]`, and `min_margin`,
+  `com_height`, and `min_tip_angle_deg` must be finite; anything else, or an
+  empty `support` list (no support polygon), fails the check with an `error`
+  naming the field. A record never holds `Infinity` or `NaN`.
 - `view_cone` — targets lie inside a field-of-view cone (apex point, `axis`
   direction, `half_angle_deg`), with an optional unobstructed-sightline check.
   Each target object is tested by its bounding-box corners **and** center (all
@@ -356,7 +364,12 @@ error at its first evaluation (exit 1, with a traceback on stderr).
 - `bend` — sheet-metal bend count/angle/radius/direction from `bends.json`.
   Without `object` the clauses span every sheet-metal part in the run; with
   `object: obj.<label>` they judge only that part's bends. An `object` that is
-  not a published part fails the check with an `error`.
+  not a published part fails the check with an `error`. An `angle` or
+  `inside_radius` clause matches only a row that states that value (a row
+  with `inside_radius: 0` matches `inside_radius: 0`; a row without one does
+  not). A row value the clause reads that is not a finite number, or a
+  non-finite clause or `tolerance`, fails the check with an `error` naming the
+  row or field.
 - `manufacturability` — laser/sheet DFM rules (min hole diameter, slot width,
   web, hole-to-edge, bend radius, hole-to-bend, min flange) parameterized by
   thickness. Each rule's limit is an absolute `min` (mm) or `factor * thickness`.
