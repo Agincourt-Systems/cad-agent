@@ -1,11 +1,12 @@
-"""ADR 0064: bend_chain rejects bends its folded-solid model cannot build.
+"""ADR 0064 and ADR 0075: bend_chain rejects bends its folded model cannot build.
 
-The ADR 0034 folded solid has an inside-fibre radius
-``r_i = inside_radius + (k_factor - 0.5) * thickness``. The ADR's rule accepts a
-bend only when ``0 < angle_deg <= 180`` and the inside-fibre arc
-``r_i * radians(angle_deg)`` is at least 0.01 mm. These tests check that every
-accepted bend builds a valid solid, that every rejection names the bend and the
-value to change, and that an invalid solid is never returned.
+ADR 0075 draws the folded solid at the true inside radius, so the k-factor no
+longer limits the bend. A bend is accepted when ``0 < angle_deg <= 180``,
+``inside_radius >= 0``, ``inside_radius + k_factor * thickness >= 0``, and the
+outside arc ``(inside_radius + thickness) * radians(angle_deg)`` is at least
+``MIN_OUTSIDE_ARC_MM``. These tests check that every accepted bend builds a
+valid solid, that every rejection names the bend and the value to change, and
+that an invalid solid is never returned.
 """
 
 import math
@@ -13,16 +14,19 @@ import math
 import pytest
 
 
-from cadx.sheetmetal import bend, bend_chain
+from cadx.sheetmetal import MIN_OUTSIDE_ARC_MM, bend, bend_chain
 
 
-MIN_INSIDE_ARC_MM = 0.01  # ADR 0064 decision 2
+def _adr_0064_min_inside_radius(k_factor: float, thickness: float, angle_deg: float) -> float:
+    """Inside radius at which the superseded ADR 0064 rule started to accept."""
+
+    return (0.5 - k_factor) * thickness + 0.01 / math.radians(angle_deg)
 
 
-def _min_inside_radius(k_factor: float, thickness: float, angle_deg: float) -> float:
-    """Exact inside radius at which the ADR 0064 rule starts to accept."""
+def _min_angle(inside_radius: float, thickness: float) -> float:
+    """Exact angle (degrees) at which the ADR 0075 outside-arc rule accepts."""
 
-    return (0.5 - k_factor) * thickness + MIN_INSIDE_ARC_MM / math.radians(angle_deg)
+    return math.degrees(MIN_OUTSIDE_ARC_MM / (inside_radius + thickness))
 
 
 def _good_bend(**overrides):
@@ -30,26 +34,18 @@ def _good_bend(**overrides):
 
 
 @pytest.mark.kernel
-def test_review_example_is_rejected_with_the_smallest_working_radius():
-    """Inside radius 0.2, k 0.33, t 3 gives r_i = -0.31: the review's invalid solid."""
+def test_review_example_builds_a_valid_solid():
+    """Inside radius 0.2, k 0.33, t 3: rejected by ADR 0064, valid under ADR 0075."""
     pytest.importorskip("build123d")
 
-    with pytest.raises(ValueError) as info:
-        bend(40, 25, angle_deg=90, inside_radius=0.2, k_factor=0.33, thickness=3, width=30)
-    message = str(info.value)
-    assert "bend 0" in message
-    assert "inside_radius" in message
-    # The printed minimum is rounded up to 0.001 mm, so it must itself build.
-    smallest = math.ceil(_min_inside_radius(0.33, 3.0, 90.0) * 1000.0) / 1000.0
-    assert f"{smallest:.3f}" in message
-    part = bend(40, 25, angle_deg=90, inside_radius=smallest, k_factor=0.33, thickness=3, width=30)
+    part = bend(40, 25, angle_deg=90, inside_radius=0.2, k_factor=0.33, thickness=3, width=30)
     assert part.folded.is_valid
 
 
 def test_chain_rejection_names_the_offending_bend_index():
-    sharp = _good_bend(inside_radius=0.0, k_factor=0.3)
+    tiny = _good_bend(angle_deg=1e-6)
     with pytest.raises(ValueError, match="bend 1"):
-        bend_chain([30.0, 40.0, 30.0], [_good_bend(), sharp], thickness=3.0, width=30.0)
+        bend_chain([30.0, 40.0, 30.0], [_good_bend(), tiny], thickness=3.0, width=30.0)
 
 
 @pytest.mark.parametrize("angle", [0.0, -10.0, 180.5, 270.0, 360.0])
@@ -107,7 +103,8 @@ def test_bend_that_is_not_a_mapping_is_rejected():
 
 
 def test_negative_inside_radius_is_rejected_even_when_the_solid_would_build():
-    # k 0.9 puts r_i = -0.1 + 0.4 * 3 = 1.1 > 0, so only the sign check stops it.
+    # k 0.9 makes the neutral radius -0.1 + 0.9 * 3 > 0, so only the sign check
+    # stops it.
     with pytest.raises(ValueError, match="inside_radius"):
         bend(40, 25, angle_deg=90, inside_radius=-0.1, k_factor=0.9, thickness=3, width=30)
 
@@ -117,12 +114,22 @@ def _grid():
         for k_factor in (0.0, 0.44, 0.8):
             for angle in (0.5, 90.0, 180.0):
                 for direction in ("up", "down"):
-                    exact = _min_inside_radius(k_factor, thickness, angle)
+                    # The ADR 0064 cases: its accepted radii, and the radius it
+                    # rejected, which ADR 0075 accepts.
+                    exact = _adr_0064_min_inside_radius(k_factor, thickness, angle)
                     floor = max(0.0, exact)
                     yield thickness, k_factor, angle, direction, floor * 1.001 + 1e-9, True
                     yield thickness, k_factor, angle, direction, floor + 1.0, True
                     if exact > 0:
-                        yield thickness, k_factor, angle, direction, exact * 0.999, False
+                        yield thickness, k_factor, angle, direction, exact * 0.999, True
+                    yield thickness, k_factor, angle, direction, 0.0, True
+        # The ADR 0075 outside-arc limit, either side, at a sharp and a round
+        # inside corner.
+        for radius in (0.0, 1.0):
+            for direction in ("up", "down"):
+                limit = _min_angle(radius, thickness)
+                yield thickness, 0.44, limit * 1.001, direction, radius, True
+                yield thickness, 0.44, limit * 0.999, direction, radius, False
 
 
 @pytest.mark.kernel
@@ -138,8 +145,9 @@ def test_grid_accepted_bends_are_valid_and_rejected_bends_raise(
     if accept:
         part = bend(30.0, 20.0, **kwargs)
         assert part.folded.is_valid
-        # Validation must not alter the ADR 0034 geometry: volume is conserved.
-        assert part.folded.volume == pytest.approx(part.developed_length * thickness * 20.0, rel=1e-4)
+        # ADR 0075 decision 5: the legs plus an annular sector at the true radius.
+        sector = math.radians(angle) * (radius + thickness / 2)
+        assert part.folded.volume == pytest.approx(thickness * 20.0 * (50.0 + sector), rel=1e-6)
     else:
         with pytest.raises(ValueError, match="bend 0"):
             bend(30.0, 20.0, **kwargs)
@@ -163,7 +171,10 @@ def test_two_up_hems_that_collide_raise_instead_of_a_kernel_error():
 
 
 @pytest.mark.kernel
-def test_zero_length_leg_raises_a_clear_error():
+def test_zero_length_leg_builds_a_bend_with_no_straight_run():
+    # ADR 0075 decision 7: the trace failure ADR 0064 saw was the kernel's, not
+    # the part's. The solid is the bend sector plus leg 1.
     pytest.importorskip("build123d")
-    with pytest.raises(ValueError, match="not a valid solid"):
-        bend(0, 30, angle_deg=90, inside_radius=3, k_factor=0.44, thickness=3, width=30)
+    part = bend(0, 30, angle_deg=90, inside_radius=3, k_factor=0.44, thickness=3, width=30)
+    assert part.folded.is_valid
+    assert part.folded.volume == pytest.approx(3 * 30 * (30 + math.pi / 2 * 4.5), rel=1e-9)

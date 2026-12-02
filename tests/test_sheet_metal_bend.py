@@ -34,15 +34,19 @@ ANGLE_DEG = 90.0
 EXPECTED_BA = (math.pi / 180.0) * ANGLE_DEG * (INSIDE_RADIUS + K_FACTOR * THICKNESS)
 EXPECTED_DEVELOPED_LENGTH = FLANGE_A + EXPECTED_BA + FLANGE_B
 
-# ADR 0034: the folded solid is a swept constant-thickness ribbon whose bend
-# region is an annular sector of neutral radius rho = R + K*t. Conserving the
-# blank volume keeps the straight flange runs at their flat lengths, so the
-# 90 deg-bend bounding box grows at the corner to
-# (flange_a + rho + t/2, width, flange_b + rho + t/2).
-EXPECTED_RHO = INSIDE_RADIUS + K_FACTOR * THICKNESS
-EXPECTED_ENV_X = FLANGE_A + EXPECTED_RHO + THICKNESS / 2.0
-EXPECTED_ENV_Z = FLANGE_B + EXPECTED_RHO + THICKNESS / 2.0
-EXPECTED_BLANK_VOLUME = EXPECTED_DEVELOPED_LENGTH * THICKNESS * WIDTH
+# ADR 0075: the folded bend is an annular sector at the true inside radius
+# (inside R, outside R + t) and the straight flange runs keep their flat
+# lengths, so the 90 deg-bend bounding box grows at the corner to
+# (flange_a + R + t, width, flange_b + R + t). The k-factor sets only BA.
+EXPECTED_ENV_X = FLANGE_A + INSIDE_RADIUS + THICKNESS
+EXPECTED_ENV_Z = FLANGE_B + INSIDE_RADIUS + THICKNESS
+
+
+def folded_volume(flanges, bends, thickness, width):
+    """ADR 0075 decision 5: legs plus annular sectors of mid radius R + t/2."""
+
+    sectors = sum(math.radians(angle) * (radius + thickness / 2.0) for angle, radius in bends)
+    return thickness * width * (sum(flanges) + sectors)
 
 
 def run_cadx(tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
@@ -157,9 +161,9 @@ def test_bend_line_layer(tmp_path):
     assert bend_entity.dxf.start.x == pytest.approx(expected_x, abs=1e-3)
     assert bend_entity.dxf.end.x == pytest.approx(expected_x, abs=1e-3)
 
-    # Folded 3D envelope (ADR 0034): swept ribbon with a rounded bend corner. The
-    # extents grow at the corner by the bend geometry (rho + t/2); the straight
-    # flange runs are still flange_a / flange_b.
+    # Folded 3D envelope (ADR 0075): rounded bend corner at the true radius. The
+    # extents grow at the corner by R + t; the straight flange runs are still
+    # flange_a / flange_b.
     spatial = json.loads((run_dir / "spatial.json").read_text(encoding="utf-8"))
     bracket = next(obj for obj in spatial["objects"] if obj["label"] == "bracket")
     size = bracket["bbox"]["size"]
@@ -294,7 +298,7 @@ def test_down_bend_envelope_matches_up(tmp_path):
         k_factor=K_FACTOR, thickness=THICKNESS, width=WIDTH, direction="down",
     )
     size = down.folded.bounding_box().size
-    # ADR 0034 swept-ribbon envelope; a down fold mirrors the up fold, so the
+    # ADR 0075 envelope; a down fold mirrors the up fold, so the
     # bounding-box SIZE is identical.
     assert size.X == pytest.approx(EXPECTED_ENV_X, abs=1e-3)
     assert size.Y == pytest.approx(WIDTH, abs=1e-3)
@@ -419,8 +423,8 @@ def test_uchannel_single_blank():
 
 @pytest.mark.kernel
 def test_bend_delegates_to_chain():
-    """bend() is unchanged in its flat-pattern contract; its folded solid is the
-    ADR 0034 swept-ribbon envelope."""
+    """bend() is unchanged in its flat-pattern contract; its folded solid has the
+    ADR 0075 envelope."""
     pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
@@ -449,8 +453,8 @@ def test_bend_delegates_to_chain():
 
 @pytest.mark.kernel
 def test_folded_volume_matches_blank():
-    """The folded solid conserves the blank volume (developed_length * t * width),
-    within a tight tolerance. The old two-box model was ~4.9% low."""
+    """The folded volume is the legs plus the bend sectors at the true radius
+    (ADR 0075); it exceeds the blank volume by w * t^2 * theta * (0.5 - k)."""
     pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
@@ -463,19 +467,22 @@ def test_folded_volume_matches_blank():
     )
     blank_volume = part.developed_length * thickness * 30.0
     assert blank_volume == pytest.approx(7225.86, abs=0.1)
-    assert part.folded.volume == pytest.approx(blank_volume, rel=1e-4)
+    expected = folded_volume([40.0, 60.0], [(90.0, 2.29)], thickness, 30.0)
+    assert part.folded.volume == pytest.approx(expected, rel=1e-6)
+    excess = 30.0 * thickness**2 * (math.pi / 2.0) * (0.5 - 0.44)
+    assert part.folded.volume - blank_volume == pytest.approx(excess, rel=1e-6)
     # Sanity: it is materially larger than the old sharp-corner 6870 mm^3.
     assert part.folded.volume > 7000.0
 
 
 @pytest.mark.kernel
 def test_chain_folded_volume_matches_blank():
-    """A multi-bend chain also conserves its blank volume and stays one solid."""
+    """A multi-bend chain also has the ADR 0075 volume and stays one solid."""
     pytest.importorskip("build123d")
 
     part = _uchannel()
-    blank_volume = part.developed_length * UCHAN_THICKNESS * UCHAN_WIDTH
-    assert part.folded.volume == pytest.approx(blank_volume, rel=1e-4)
+    expected = folded_volume(UCHAN_FLANGES, [(90.0, UCHAN_RADIUS)] * 2, UCHAN_THICKNESS, UCHAN_WIDTH)
+    assert part.folded.volume == pytest.approx(expected, rel=1e-6)
     assert len(part.folded.solids()) == 1
 
 
@@ -737,8 +744,9 @@ def build(params):
 
 @pytest.mark.kernel
 def test_hole_subtracted_from_folded_volume():
-    """A hole removes real material from the folded solid: the volume is the blank
-    volume minus the hole prisms, exactly, and it stays one connected solid."""
+    """A hole removes real material from the folded solid: the volume is the
+    unholed folded volume minus the hole prisms, exactly, and it stays one
+    connected solid."""
     pytest.importorskip("build123d")
 
     from cadx.sheetmetal import bend
@@ -751,9 +759,9 @@ def test_hole_subtracted_from_folded_volume():
         FLANGE_A, FLANGE_B, angle_deg=ANGLE_DEG, inside_radius=INSIDE_RADIUS,
         k_factor=K_FACTOR, thickness=THICKNESS, width=WIDTH, direction="up", holes=holes,
     )
-    blank_volume = part.developed_length * THICKNESS * WIDTH
+    solid_volume = folded_volume([FLANGE_A, FLANGE_B], [(ANGLE_DEG, INSIDE_RADIUS)], THICKNESS, WIDTH)
     hole_material = sum(math.pi * (h["diameter"] / 2.0) ** 2 * THICKNESS for h in holes)
-    assert part.folded.volume == pytest.approx(blank_volume - hole_material, rel=1e-4)
+    assert part.folded.volume == pytest.approx(solid_volume - hole_material, rel=1e-6)
     assert len(part.folded.solids()) == 1
 
 
@@ -880,8 +888,8 @@ def test_rect_cutout_in_dxf_and_volume(tmp_path):
         FLANGE_A, FLANGE_B, angle_deg=ANGLE_DEG, inside_radius=INSIDE_RADIUS,
         k_factor=K_FACTOR, thickness=THICKNESS, width=WIDTH, direction="up", holes=[cut],
     )
-    blank_volume = part.developed_length * THICKNESS * WIDTH
-    assert part.folded.volume == pytest.approx(blank_volume - 8.0 * 6.0 * THICKNESS, rel=1e-4)
+    solid_volume = folded_volume([FLANGE_A, FLANGE_B], [(ANGLE_DEG, INSIDE_RADIUS)], THICKNESS, WIDTH)
+    assert part.folded.volume == pytest.approx(solid_volume - 8.0 * 6.0 * THICKNESS, rel=1e-6)
     # The flat profile carries one inner wire (the cutout) inside the outline.
     assert len(part.flat_profile.faces()[0].inner_wires()) == 1
 

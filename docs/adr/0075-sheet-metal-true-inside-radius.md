@@ -164,3 +164,52 @@ constructions of a cross-section whose inside arc has radius `R`, outside arc
 - An input ADR 0064 accepted that is now rejected or builds an invalid solid.
 - A changed test assertion whose new value does not follow from decisions 3
   and 5.
+
+## After Action Report
+
+All success criteria are met; no failure criterion occurred.
+
+- **Inside radius.** `tests/test_sheet_metal_true_inside_radius.py` measures
+  the folded inside and outside cylinders at `R` and `R + t` within 1e-6 mm
+  for five (R, k, t) combinations: (3, 0.44, 3), (1, 0.33, 2), (2, 0.5, 1.5),
+  (0.2, 0.33, 3), and (5, 0, 0.8). The bend table's `inside_radius` equals
+  the measured inside cylinder.
+- **Flat pattern unchanged.** For seven inputs (L brackets at k 0.33, 0.44,
+  0.5; a U channel; a mixed 135/45 degree up/down chain; an L with two holes
+  and a cutout; a 180 degree hem), the developed length, bend table, bend
+  lines, hole records, flat-profile area, flat edges, and flat bounding box
+  equal values captured from master `83f023a`. The developed length, bend
+  positions, and hole centres compare with `==`. Only the folded volume and
+  bounding box changed, and not at all for k = 0.5.
+- **Moved geometry.** The L and U boxes of decision 3 and a 135 degree bend's
+  box computed by hand match the solids within 1e-6 mm. The same inputs at
+  k 0.25 and 0.5 give identical folded solids.
+- **Holes.** A hole on each side of a 90 degree bend has its cylinder axis
+  along the flange normal, its centre at the stated leg distance `u` from the
+  start of its leg (leg 1: `z = R + t + u`), material around it, and removes
+  exactly `pi r^2 t`.
+- **Volume.** L bracket (40/25, t 3, w 30, R 3, k 0.44): 6460.73 to
+  6486.17 mm^3, +25.45 mm^3 (+0.39 %), equal to
+  `w * t^2 * (pi / 2) * (0.5 - k)`.
+- **ADR 0064 grid.** Of its 148 cases, 108 were accepted and 40 rejected; all
+  40 rejections came from the inside-fibre rule. Under this ADR all 148 build
+  valid solids with the decision 5 volume (40 changed from rejected to
+  accepted). The grid now also has `R = 0` at every (t, k, angle, direction)
+  cell, which builds, and both sides of the outside-arc limit.
+- **Limit margin.** A probe over thickness 0.05 to 25, `R` 0 to 10, angle from
+  the limit to 180 degrees, both directions, and two leg pairs built 2,100 of
+  2,100 cases at `MIN_OUTSIDE_ARC_MM = 1e-4`, and 2,140 of 2,140 at a ten
+  times smaller limit. No input ADR 0064 accepted is rejected now: its rule
+  implied `(R + (k - 0.5) t) theta >= 0.01`, which with `(R + t) theta < 1e-4`
+  needs `k > 100.5`; a negative neutral radius implied a negative inside
+  fibre, which it rejected.
+- **Changed assertions.** Seven assertions in `tests/test_sheet_metal_bend.py`
+  (the 90 degree envelope used by three tests, and four volume identities)
+  and four tests in `tests/test_sheet_metal_bend_validity.py` (the review
+  example now builds, the chain-index test uses a short arc, the grid uses the
+  new rule and volume, the zero-length leg builds) changed, each to a value
+  from decisions 3, 5, 6, or 7.
+- **Not changed here.** `inspector._bend_arc_flags` still pairs the bend's
+  inside cylinder with the published radius within `0.5 * t`; it now matches
+  exactly, but its docstring still describes the ADR 0034 radius
+  `rho - t / 2`. That file belongs to another change.
