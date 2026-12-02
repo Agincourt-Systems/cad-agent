@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from cadx.files import read_json, write_json
-from cadx.shared import resolve_export_path
+from cadx.shared import resolve_export_path, spatial_list
 
 
 # Fixed column order so ``bom.csv`` is byte-stable across runs and platforms.
@@ -209,13 +209,17 @@ def _write_csv(run_dir: Path, rows: list[dict[str, Any]]) -> Path:
 
 
 def build_bom(run_dir: Path) -> dict[str, Any]:
-    """Aggregate part metadata and derived geometry into ``bom.csv``/``bom.json``."""
+    """Aggregate part metadata and derived geometry into ``bom.csv``/``bom.json``.
+
+    Raises :class:`cadx.shared.SpatialFactsError`, before writing either file,
+    when the object or feature list of ``spatial.json`` is not a list.
+    """
 
     run_dir = Path(run_dir)
     diagnostics = read_json(run_dir / "diagnostics.json")
     spatial = read_json(run_dir / "spatial.json")
-    objects = spatial.get("objects", [])
-    features = spatial.get("features", [])
+    objects = spatial_list(spatial, "objects")
+    features = spatial_list(spatial, "features")
     meta_index = {record["label"]: record for record in diagnostics.get("part_meta", [])}
     step_index = _step_index(diagnostics, run_dir)
     dxf_area = _dxf_area_index(diagnostics)

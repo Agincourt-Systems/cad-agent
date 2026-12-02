@@ -13,7 +13,7 @@ import struct
 from typing import Any, Callable, Iterable
 
 from cadx.files import read_json, write_json
-from cadx.shared import resolve_export_path
+from cadx.shared import resolve_export_path, spatial_list
 
 
 VIEWPORTS = {
@@ -55,8 +55,8 @@ def _summary_line(spatial: dict[str, Any]) -> str:
     is what a human sanity-checks first.
     """
 
-    objects = spatial.get("objects", [])
-    features = spatial.get("features", [])
+    objects = spatial_list(spatial, "objects")
+    features = spatial_list(spatial, "features")
     summary = f"units={spatial.get('units', 'mm')} | objects={len(objects)} | features={len(features)}"
     if len(objects) == 1:
         first = objects[0]
@@ -140,8 +140,8 @@ def _draw_with_pillow(
     font = ImageFont.load_default()
     draw.text((24, 20), "CAD Agent Contact Sheet", fill=(20, 20, 20), font=font)
 
-    objects = spatial.get("objects", [])
-    features = spatial.get("features", [])
+    objects = spatial_list(spatial, "objects")
+    features = spatial_list(spatial, "features")
     panels = [
         ("ISO SHADED", (24, 60, 320, 260)),
         ("TOP", (344, 60, 656, 260)),
@@ -605,7 +605,7 @@ def _shaded_batches(run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str,
     spatial_path = run_dir / "spatial.json"
     if spatial_path.exists():
         spatial = read_json(spatial_path)
-        for index, obj in enumerate(spatial.get("objects", [])):
+        for index, obj in enumerate(spatial_list(spatial, "objects")):
             metadata_by_label[obj.get("label")] = obj.get("metadata") or {}
             spatial_order[obj.get("label")] = index
     material_by_label: dict[Any, Any] = {}
@@ -1080,6 +1080,11 @@ def render_run(run_dir: Path) -> dict[str, Any]:
     ``{"status", "contact_sheet", "manifest", "views", "warnings"}`` plus
     ``"message"`` when ``status`` is ``"error"``, which happens only when every
     attempted output failed. The contact sheet and manifest are always written.
+
+    Raises :class:`cadx.shared.SpatialFactsError` when the object or feature
+    list of ``spatial.json`` is not a list. That is a fault of the run, not of
+    one view, so it is raised once before any output is attempted rather than
+    caught by each view's guard.
     """
 
     spatial_path = run_dir / "spatial.json"
@@ -1089,6 +1094,8 @@ def render_run(run_dir: Path) -> dict[str, Any]:
         inspect_run(run_dir)
 
     spatial = read_json(spatial_path)
+    spatial_list(spatial, "objects")
+    spatial_list(spatial, "features")
     views, sections, warnings = _render_step_artifacts(run_dir)
     rasters, raster_warnings = _render_raster_artifacts(run_dir)
     warnings = warnings + raster_warnings
@@ -1143,7 +1150,8 @@ def render_shots(
     ``shots`` with a ``render_view_failed`` warning, and ``status`` is
     ``"error"`` (with ``"message"``) only when every requested camera failed.
     Unknown view names or a bad light spec raise ``ValueError`` before any
-    file is written.
+    file is written; an object list in ``spatial.json`` that is not a list
+    raises :class:`cadx.shared.SpatialFactsError`, also before any file.
     """
 
     names = list(views) if views else list(DEFAULT_SHOT_VIEWS)

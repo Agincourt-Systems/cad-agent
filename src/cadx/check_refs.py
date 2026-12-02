@@ -10,7 +10,12 @@ from __future__ import annotations
 from math import sqrt
 from typing import Any
 
+# SpatialFactsError and spatial_list live in cadx.shared because the DFM, BOM
+# and render readers need them too; re-exported here (the "as" form marks the
+# re-export) so existing imports and cadx.evaluate.__all__ keep working.
+from cadx.shared import SpatialFactsError as SpatialFactsError
 from cadx.shared import object_index
+from cadx.shared import spatial_list as spatial_list
 
 
 AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
@@ -56,36 +61,12 @@ def numeric_status(observed: float, check: dict[str, Any]) -> bool:
     return True
 
 
-class SpatialFactsError(Exception):
-    """``spatial.json`` has an object or feature list that is not a list.
-
-    Deliberately not a ``ValueError``: the target and point resolvers catch
-    ``ValueError`` to report a bad reference, and this error must reach
-    :func:`cadx.evaluate._evaluate_check` with its own message.
-    """
-
-
-_LIST_NOUNS = {"objects": "object", "features": "feature"}
-
-
-def spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
-    """Return ``spatial[key]`` (``"objects"`` or ``"features"``).
-
-    A missing key is an empty list (nothing published). Any other non-list
-    value raises :class:`SpatialFactsError` naming ``spatial.json``.
-    """
-
-    value = spatial.get(key, [])
-    if not isinstance(value, list):
-        shown = "null" if value is None else type(value).__name__
-        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {shown}")
-    return value
-
-
 def checked_object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """:func:`cadx.shared.object_index` after checking the object list."""
+    """:func:`cadx.shared.object_index`, which checks the object list itself.
 
-    spatial_list(spatial, "objects")
+    Kept so the check modules that import this name need no change.
+    """
+
     return object_index(spatial)
 
 

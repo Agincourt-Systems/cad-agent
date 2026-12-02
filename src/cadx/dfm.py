@@ -26,7 +26,7 @@ from itertools import pairwise
 from math import sqrt
 from typing import Any
 
-from cadx.shared import object_index, point_segment_distance, require_vector3
+from cadx.shared import object_index, point_segment_distance, require_vector3, spatial_list
 
 
 # Default rule limits as a multiple of material thickness.
@@ -509,6 +509,10 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     hatch for a hole modelled as raw build123d geometry on a sheet part (no
     authored ``cylindrical_hole`` publication for the inspector's automatic
     suppression to gate on). With the key absent, behavior is byte-identical.
+
+    Raises :class:`cadx.shared.SpatialFactsError` when the object or feature
+    list of ``spatial`` is not a list; the evaluator reports it as the check's
+    error.
     """
 
     index = object_index(spatial)
@@ -517,7 +521,7 @@ def evaluate_manufacturability(spatial: dict[str, Any], check: dict[str, Any]) -
     exclude_detected = bool(check.get("exclude_detected"))
     selected = [
         feature
-        for feature in spatial.get("features", [])
+        for feature in spatial_list(spatial, "features")
         if (object_filter is None or feature.get("source_object") == object_filter)
         and (kind_filter is None or feature.get("kind") == kind_filter)
         and not (exclude_detected and feature.get("detected"))

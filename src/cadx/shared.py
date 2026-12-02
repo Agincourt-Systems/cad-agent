@@ -78,14 +78,47 @@ def resolve_export_path(run_dir: Path, export_path: str) -> Path:
     return run_dir / path.name
 
 
+class SpatialFactsError(Exception):
+    """``spatial.json`` has an object or feature list that is not a list.
+
+    Deliberately not a ``ValueError``: the requirement checks' target and
+    point resolvers catch ``ValueError`` to report a bad reference, and this
+    error must reach :func:`cadx.evaluate._evaluate_check` with its own
+    message. Outside the evaluator (``bom``, ``render``, ``shots``) it is an
+    input error that ends the command.
+    """
+
+
+_LIST_NOUNS = {"objects": "object", "features": "feature"}
+
+
+def spatial_list(spatial: dict[str, Any], key: str) -> list[Any]:
+    """Return ``spatial[key]`` (``"objects"`` or ``"features"``).
+
+    Every reader of these lists goes through here, so a hand-edited or
+    truncated ``spatial.json`` fails with one message instead of a
+    ``TypeError`` from iterating ``None`` or a loop over a string's
+    characters. A missing key is an empty list (nothing published). Any other
+    non-list value raises :class:`SpatialFactsError` naming ``spatial.json``.
+    The entries themselves are not checked.
+    """
+
+    value = spatial.get(key, [])
+    if not isinstance(value, list):
+        shown = "null" if value is None else type(value).__name__
+        raise SpatialFactsError(f"spatial.json has no {_LIST_NOUNS[key]} list: {key!r} is {shown}")
+    return value
+
+
 def object_index(spatial: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Index the objects of a ``spatial.json`` payload by ``label``.
 
     Requirement target paths and DFM rules name objects by label. A later
-    object with a repeated label replaces the earlier one.
+    object with a repeated label replaces the earlier one. Raises
+    :class:`SpatialFactsError` when the object list is not a list.
     """
 
-    return {obj["label"]: obj for obj in spatial.get("objects", [])}
+    return {obj["label"]: obj for obj in spatial_list(spatial, "objects")}
 
 
 def point_segment_distance(point: list[float], start: list[float], end: list[float]) -> float:
