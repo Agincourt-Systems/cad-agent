@@ -8,6 +8,7 @@ that define each resolved mate (ADRs 0038, 0048, 0054). Split out of
 
 from __future__ import annotations
 
+import difflib
 from typing import Any
 
 from cadx.shared import require_vector3, vector_from
@@ -75,22 +76,85 @@ def placed_object(entry: dict[str, Any]) -> Any:
     Centralizing the placement transform here keeps bounding box, mass
     properties, exports, and STEP-backed feature detection all observing the
     *same* placed geometry, so cross-part checks (hole alignment, interference)
-    reason in one assembly frame. Synthetic dict publications and unplaced
-    objects are returned unchanged. ADR 0015 reuses this helper so center of mass
-    is reported in the same frame as the bounding box.
+    reason in one assembly frame. Synthetic dict publications, unplaced
+    objects, and empty shapes are returned unchanged. ADR 0015 reuses this
+    helper so center of mass is reported in the same frame as the bounding box.
+
+    Raises ``ValueError`` starting with ``object '<label>' placement`` when a
+    placement is given and cannot be applied: an unrecognised form, a
+    sequence or mapping on a shape, an object without ``located()``, or a
+    ``located()`` that raises (ADR 0081). The shape is never silently left
+    unplaced while ``spatial.json`` records the requested position.
     """
 
     obj = entry["object"]
     placement = entry.get("placement")
     if placement is None or isinstance(obj, dict):
         return obj
+    name = f"object {entry['label']!r} placement"
+    placement_position(placement, name)
+    # build123d refuses to locate an empty shape; it is the same shape at
+    # every position, so the unchanged object is the placed one.
+    if getattr(obj, "is_null", False) is True:
+        return obj
+    if isinstance(placement, (list, tuple, dict)):
+        raise ValueError(
+            f"{name} {placement!r} cannot place a {type(obj).__name__}: a shape is placed by a "
+            "build123d Location such as Pos(x, y, z) or Location((x, y, z), (rx, ry, rz)); "
+            "list, tuple, and mapping placements apply to synthetic dict publications only"
+        )
     located = getattr(obj, "located", None)
     if not callable(located):
-        return obj
+        raise ValueError(
+            f"{name} cannot be applied: a {type(obj).__name__} has no located() method; "
+            "publish a build123d shape (for a BuildPart builder, its .part)"
+        )
     try:
         return located(placement)
-    except Exception:
-        return obj
+    except Exception as exc:
+        raise ValueError(
+            f"{name} {placement!r} could not be applied to the {type(obj).__name__} "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+
+
+
+# ADR 0081: the keys a placement mapping may carry, and the names an author
+# is likely to use for them. ``difflib`` alone maps "translation" and
+# "location" to "orientation", hence the explicit table.
+_PLACEMENT_KEYS = ("position", "orientation")
+_PLACEMENT_KEY_SYNONYMS = {
+    "rotation": "orientation",
+    "rot": "orientation",
+    "angles": "orientation",
+    "euler": "orientation",
+    "pos": "position",
+    "translation": "position",
+    "offset": "position",
+    "location": "position",
+    "xyz": "position",
+}
+_ACCEPTED_PLACEMENTS = (
+    "expected a build123d Location such as Pos(x, y, z), a "
+    "{'position': [x, y, z], 'orientation': [rx, ry, rz]} mapping, or an [x, y, z] list or tuple"
+)
+
+
+def _check_placement_keys(placement: dict[Any, Any], name: str) -> None:
+    """Raise ``ValueError`` for an unknown key or a missing ``position`` (ADR 0081)."""
+
+    takes = "a placement mapping takes 'position' (required) and 'orientation'"
+    for key in placement:
+        if key in _PLACEMENT_KEYS:
+            continue
+        suggestion = _PLACEMENT_KEY_SYNONYMS.get(key) if isinstance(key, str) else None
+        if suggestion is None and isinstance(key, str):
+            close = difflib.get_close_matches(key, _PLACEMENT_KEYS, n=1, cutoff=0.8)
+            suggestion = close[0] if close else None
+        hint = f" (did you mean {suggestion!r}?)" if suggestion else ""
+        raise ValueError(f"{name} {placement!r} has unknown key {key!r}{hint}; {takes}")
+    if "position" not in placement:
+        raise ValueError(f"{name} {placement!r} has no 'position'; {takes}")
 
 
 
@@ -98,14 +162,16 @@ def placement_position(placement: Any, name: str = "placement") -> list[float] |
     """Extract a ``[x, y, z]`` translation (mm) from a Location or plain mapping.
 
     Accepts a build123d ``Location`` (``placement.position``), a
-    ``{"position": [...]}`` mapping, or a bare 3-sequence so that kernel-free
-    synthetic publications can be placed in tests without build123d. Returns
-    ``None`` for ``None`` and for any other value (a mapping without
-    ``position``, an unrelated object).
+    ``{"position": [...], "orientation": [...]}`` mapping (``orientation``
+    optional), or a bare list or tuple, so that kernel-free synthetic
+    publications can be placed in tests without build123d. Returns ``None``
+    only for ``None`` (no placement).
 
     Raises ``ValueError`` starting with ``name`` (for example
     ``"object 'arm' placement"``) when the position, or a list or tuple
-    placement of any length, is not three finite numbers (ADR 0072).
+    placement of any length, is not three finite numbers (ADR 0072); when a
+    mapping has a key other than ``position`` and ``orientation`` or lacks
+    ``position``; and for any other value (ADR 0081).
     """
 
     if placement is None:
@@ -113,11 +179,12 @@ def placement_position(placement: Any, name: str = "placement") -> list[float] |
     position = getattr(placement, "position", None)
     if position is not None:
         return require_vector3(position, f"{name} position")
-    if isinstance(placement, dict) and "position" in placement:
+    if isinstance(placement, dict):
+        _check_placement_keys(placement, name)
         return require_vector3(placement["position"], f"{name} position")
     if isinstance(placement, (list, tuple)):
         return require_vector3(placement, name)
-    return None
+    raise ValueError(f"{name} {placement!r} is not a placement: {_ACCEPTED_PLACEMENTS}")
 
 
 

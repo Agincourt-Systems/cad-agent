@@ -142,3 +142,34 @@ shape at every position, so for it the unchanged return is correct.
 - A design with a valid placement (a `Location`, a `{"position": ...}`
   mapping, or a 3-sequence on dict geometry) produces different artifacts.
 - A placement that is given and not applied still lets the run succeed.
+
+## After Action Report
+
+All success criteria are met; no failure criterion was triggered.
+
+- **Tests.** `tests/test_placement_interpretation.py` adds 34 tests: 30
+  kernel-free (`placement_position` forms and keys, `placed_object` with
+  stand-in shapes, `cadx run` of dict publications, an unrecognised mate
+  frame) and 4 kernel (`Box` with `placement=5`, `[0, 0, 10]`, and
+  `Axis.Z`; an empty `Part()` with a `Location`). Against the code before
+  the change, 30 failed. The 4 that passed pin unchanged behavior: the
+  accepted forms, a valid placement applied through `located`, no placement
+  and dict geometry returned unchanged, and the empty real part that runs.
+- **What the user sees.** A dict or real part with an uninterpretable
+  placement fails `cadx run` with exit 1, empty stderr, and one `ValueError`
+  in `diagnostics.json` starting `object 'arm' placement`; `{"pos": ...}`
+  and `{"position": ..., "rotation": ...}` suggest `position` and
+  `orientation`. `placement=Axis.Z` on a `Box` reports
+  `could not be applied to the Box (TypeError: ...)`. `anchor=5` gives a
+  `mate_failed` warning starting `mate of 'arm' anchor 5 is not a
+  placement`.
+- **Existing tests.** One assertion changed, as decision 3 requires:
+  `tests/test_vector_validation.py::test_placement_position_accepts_every_valid_form`
+  no longer asserts `placement_position({"orientation": [0, 0, 0]}) is
+  None`. Fast suite: 749 passed, 22 skipped. Kernel run of every
+  `test_assembl*`, `test_mate*`, `test_placement*`, `test_vector_validation`,
+  and every file that contains `placement=` (20 files): 192 passed.
+  `ruff check src tests` and `python3 -m mypy` clean.
+- **Files outside `placement.py`.** None in `src/`: normalisation already
+  called the two functions once per part, so `registry.py`,
+  `normalize.py`, and `exports.py` are unchanged.

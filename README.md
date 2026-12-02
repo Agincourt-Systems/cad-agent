@@ -587,6 +587,18 @@ in `diagnostics.json` `errors` that names the part and field. A bad mate
 frame gives a `mate_failed` warning naming them and leaves the part
 unplaced, like every other mate failure.
 
+A placement must be one of three forms (ADR 0081): a build123d `Location`
+(`Pos(x, y, z)`, `Location((x, y, z), (rx, ry, rz))`); a
+`{"position": [x, y, z], "orientation": [rx, ry, rz]}` mapping with
+`orientation` optional and no other key; or an `[x, y, z]` list or tuple.
+A build123d shape takes only a `Location`; the mapping and sequence forms
+place synthetic dict publications. Any other placement (`placement=5`,
+`{"pos": ...}`, `{"position": ..., "rotation": ...}`), a sequence on a
+shape, or a `Location` that `located()` rejects fails the run with a
+`ValueError` naming the part and the value, and suggests the meant key for
+an unknown mapping key. An empty shape with a placement is accepted
+unchanged.
+
 Mates resolve to ordinary placements (chains allowed, any publish order), the
 declared relationship is recorded on the spatial object, and cross-part checks
 (`clearance`, `interference`, `feature_alignment`, `center_of_mass`,
