@@ -18,7 +18,7 @@ from typing import Any
 from cadx.check_refs import SpatialFactsError
 from cadx.dfm import evaluate_manufacturability
 from cadx.feature_checks import check_feature_alignment, check_feature_count, check_feature_dimension
-from cadx.files import RequirementsFileError, read_json, write_json
+from cadx.files import RequirementsFileError, check_run_dir, read_json, write_json
 from cadx.mass_checks import check_center_of_mass, check_stability
 from cadx.object_checks import (
     check_bend,
@@ -28,13 +28,13 @@ from cadx.object_checks import (
     check_scalar_target,
 )
 from cadx.parametric import joint_limit_violations, overlay_params, recorded_params, run_param_set, sweep_dir_name
-from cadx.requirements import UnsupportedCheckType, load_checks, validate_check
+from cadx.requirements import KNOWN_CHECK_TYPES, load_checks, validate_check
 from cadx.view_cone import check_view_cone
 
-# The names other code imports from this module. ``load_checks``,
-# ``UnsupportedCheckType``, and ``SpatialFactsError`` are defined elsewhere and
-# stay importable here (ADR 0076).
-__all__ = ["SpatialFactsError", "UnsupportedCheckType", "evaluate_run", "load_checks", "sweep_run"]
+# The names other code imports from this module. ``load_checks`` and
+# ``SpatialFactsError`` are defined elsewhere and stay importable here (ADR
+# 0076). ``UnsupportedCheckType`` was removed by ADR 0078.
+__all__ = ["SpatialFactsError", "evaluate_run", "load_checks", "sweep_run"]
 
 
 def _check_parametric(run_dir: Path, check: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -136,9 +136,8 @@ def _evaluate_check(
 
     ``position`` is the entry's index in the requirements file. It names an
     entry that has no ``id`` (``check[<position>]``) so the record can still
-    be listed in ``failed``.
-
-    Raises :class:`UnsupportedCheckType` for an unknown ``type``.
+    be listed in ``failed``. An unknown ``type`` is an invalid entry too
+    (ADR 0078).
     """
 
     fallback_id = f"check[{position}]" if position is not None else "check[?]"
@@ -162,8 +161,6 @@ def _evaluate_check(
         if invalid is not None:
             return {"id": check["id"], "type": check["type"], "status": "fail", "error": invalid}
         return _dispatch_check(spatial, check, run_dir, timeout)
-    except UnsupportedCheckType:
-        raise
     except SpatialFactsError as exc:
         # The message already names spatial.json; the generic prefix would hide it.
         return {"id": check["id"], "type": check["type"], "status": "fail", "error": str(exc)}
@@ -209,7 +206,8 @@ def _dispatch_check(
         return evaluate_manufacturability(spatial, check)
     if check_type == "parametric":
         return _check_parametric(run_dir, check, timeout)
-    raise UnsupportedCheckType(f"unsupported check type {check_type!r}")
+    # validate_check admits only the types routed above (ADR 0078).
+    raise AssertionError(f"no evaluator for check type {check_type!r}")  # pragma: no cover
 
 
 def _run_relative(path: Path, run_dir: Path) -> str:
@@ -292,15 +290,21 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
     aggregate verdicts without rewriting ``checks.json`` (which ``evaluate``
     owns).
 
+    Every entry that is not of a known non-parametric type is evaluated: an
+    unknown type or a malformed entry might have been meant as a sweep, so it
+    fails rather than being skipped (ADR 0078). Writes no result file;
+    ``checks.json`` belongs to ``evaluate``.
+
     Raises :class:`RequirementsFileError` for a file :func:`load_checks`
-    rejects, or one with no ``parametric`` check: a sweep that ran nothing
+    rejects, or one that leaves nothing to evaluate: a sweep that ran nothing
     must not pass (ADR 0069).
     """
 
+    skipped = set(KNOWN_CHECK_TYPES) - {"parametric"}
     parametric = [
         (position, check)
         for position, check in enumerate(load_checks(requirements_path))
-        if isinstance(check, dict) and check.get("type") == "parametric"
+        if not (isinstance(check, dict) and isinstance(check.get("type"), str) and check["type"] in skipped)
     ]
     if not parametric:
         raise RequirementsFileError(
@@ -316,10 +320,18 @@ def sweep_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> 
 def evaluate_run(run_dir: Path, requirements_path: Path, timeout: float = 30.0) -> dict[str, Any]:
     """Evaluate ``requirements.yaml`` against a run's spatial facts.
 
-    Raises :class:`RequirementsFileError` (a ``ValueError``) before anything
-    is written when :func:`load_checks` rejects the file (ADR 0069).
+    Writes ``checks.json`` and ``report.md`` in ``run_dir``. Any earlier pair
+    is deleted first, so a call that raises leaves no result to be read as
+    current (ADR 0078). Raises :class:`RunDirectoryError` when ``run_dir`` is
+    not a directory or has no ``spatial.json``, and
+    :class:`RequirementsFileError` when :func:`load_checks` rejects the file
+    (ADR 0069); both are ``ValueError`` subclasses.
     """
 
+    check_run_dir(run_dir)
+    for name in ("checks.json", "report.md"):
+        (run_dir / name).unlink(missing_ok=True)
+    check_run_dir(run_dir, ("spatial.json",))
     spatial = read_json(run_dir / "spatial.json")
     checks = load_checks(requirements_path)
     results = [_evaluate_check(spatial, check, run_dir, timeout, position) for position, check in enumerate(checks)]

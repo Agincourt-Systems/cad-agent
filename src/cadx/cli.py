@@ -17,7 +17,7 @@ from typing import Any
 from cadx.bom import build_bom
 from cadx.compare import compare_runs
 from cadx.evaluate import evaluate_run, sweep_run
-from cadx.files import ParamsFileError, RequirementsFileError, init_project
+from cadx.files import ParamsFileError, RequirementsFileError, RunDirectoryError, check_run_dir, init_project
 from cadx.inspector import inspect_run
 from cadx.loop import DEFAULT_AGENT_TIMEOUT_SECONDS, loop_until_done
 from cadx.renderer import render_run, render_shots
@@ -141,6 +141,47 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_dir_artifacts(command: str, run_dir: Path) -> tuple[str, ...]:
+    """Return the files ``command`` reads from ``run_dir`` without checking first.
+
+    The readers in ``inspector``, ``renderer``, and ``bom`` open these files
+    directly, so a missing one would escape as ``FileNotFoundError``. The
+    other commands report their own missing artifact: ``evaluate`` (in
+    ``evaluate_run``), ``compare`` (exit 2, ADR 0065), ``publish``
+    (``build_plan``), and ``sweep`` (each parametric check fails alone).
+    """
+
+    if command == "inspect":
+        return ("diagnostics.json",)
+    if command == "render":
+        # render inspects the run first when spatial.json is absent.
+        return () if (run_dir / "spatial.json").is_file() else ("diagnostics.json",)
+    if command == "shots":
+        # Without diagnostics.json render_shots finds no export and would
+        # report "ok" with no shots.
+        return ("diagnostics.json",)
+    if command == "bom":
+        return ("diagnostics.json", "spatial.json")
+    return ()
+
+
+def _check_run_dirs(args: argparse.Namespace) -> None:
+    """Raise :class:`RunDirectoryError` for a run directory the command cannot read.
+
+    Runs before any option value is judged, so a missing run directory is
+    the error reported even when an option is also invalid.
+    """
+
+    if args.command == "compare":
+        run_dirs = [args.left_run_dir, args.right_run_dir]
+    elif hasattr(args, "run_dir"):
+        run_dirs = [args.run_dir]
+    else:
+        return
+    for run_dir in run_dirs:
+        check_run_dir(run_dir, _run_dir_artifacts(args.command, run_dir))
+
+
 def _dispatch(args: argparse.Namespace) -> int:
     """Run one parsed subcommand and return its process exit code.
 
@@ -155,6 +196,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     what would otherwise escape as a raw traceback.
     """
 
+    _check_run_dirs(args)
     if args.command == "init":
         _print(init_project(Path.cwd()))
         return 0
@@ -247,13 +289,13 @@ def main(argv: list[str] | None = None) -> int:
     """Dispatch the requested command and return a process exit code.
 
     The CLI's contract is one JSON object on stdout per subcommand so machine
-    callers never scrape human-oriented logs (deficiency D-010). Any exception
-    that escapes a subcommand — most commonly a missing run directory raising
-    ``FileNotFoundError`` inside a reader — is therefore caught here and turned
-    into a JSON error object on stdout, matching the ``{"status": "error",
-    "message": ...}`` shape the ``shots`` and ``publish`` branches already use.
-    The full traceback is still written to stderr so interactive debugging
-    keeps the stack, and we exit nonzero (1) so shells and agents see failure.
+    callers never scrape human-oriented logs (deficiency D-010). The named
+    input errors (a params, design, or requirements file, or a run directory)
+    become a JSON error with exit 1 and no traceback. Any other exception that
+    escapes a subcommand is a defect: it is also turned into a JSON error
+    object on stdout, matching the ``{"status": "error", "message": ...}``
+    shape the ``shots`` and ``publish`` branches already use, but its
+    traceback is written to stderr so interactive debugging keeps the stack.
 
     ``parse_args`` runs *outside* the try/except on purpose: argparse reports
     usage errors (unknown command, missing argument) by exiting 2 with its own
@@ -263,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _dispatch(args)
-    except (ParamsFileError, DesignFileError, RequirementsFileError) as exc:
+    except (ParamsFileError, DesignFileError, RequirementsFileError, RunDirectoryError) as exc:
         # An input error, not a bug: the message names the file, so no traceback.
         _print({"status": "error", "message": str(exc)})
         return 1
