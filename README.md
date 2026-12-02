@@ -570,7 +570,10 @@ set with its own parameters only and reports `base_params: null` with a
 
 Each set re-runs the run's `source_snapshot.py` with the original design
 directory on `sys.path`, so a design may import sibling modules (for example
-`from _shared import box`). The `<check id>` directory name is the id with
+`from _shared import box`). Without that file the check fails with
+`design file not found: <run>/source_snapshot.py` before it creates or
+deletes anything under the run directory; an earlier `sweeps/<check id>/`
+is kept. The `<check id>` directory name is the id with
 every character outside `[A-Za-z0-9._-]` replaced by `_`, so it always stays
 inside `sweeps/`. A set whose design run fails records
 `run_status` and an `errors` list of `{type, message}` from the worker; the

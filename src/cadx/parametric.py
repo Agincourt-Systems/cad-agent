@@ -16,6 +16,20 @@ import yaml
 from cadx.files import read_json, write_yaml
 
 
+def check_snapshot(run_dir: Path) -> None:
+    """Raise :class:`cadx.runner.DesignFileError` unless the run has a ``source_snapshot.py``.
+
+    Every set re-runs that snapshot, so without it no set can run. The caller
+    checks before it clears or creates the sweep directory, so a run that cannot
+    be swept is left exactly as it was (D8, LOG 2026-12-01). The message is the
+    one :func:`run_param_set` would raise: ``design file not found: <path>``.
+    """
+
+    from cadx.runner import check_design_file
+
+    check_design_file(run_dir / "source_snapshot.py")
+
+
 def run_param_set(
     run_dir: Path, params: dict[str, Any], sweep_root: Path, timeout: float
 ) -> tuple[Path, str, list[dict[str, Any]]]:
