@@ -359,3 +359,39 @@ def test_limit_row_moved_by_exactly_one_pitch_is_paired_by_pass_one(tmp_path):
     assert features["removed"] == [_hid(1)] and features["added"] == [_hid(4)]
     assert features["renumbered"] == {_hid(2): _hid(1), _hid(3): _hid(2), _hid(4): _hid(3)}
     assert features["changed"] == {}
+
+
+# --- Size limit (ADR 0080 addendum) -------------------------------------------
+
+
+def test_group_over_the_size_limit_falls_back_to_the_id_pairing(tmp_path, monkeypatch):
+    # The assignment is cubic in the group size, so a group over the limit
+    # pairs by id as ADR 0071 did. With the limit lowered to 6, the 3-left,
+    # 4-right group (a 4 x 4 problem) is still solved and the 6-left, 7-right
+    # group (7 x 7) is not.
+    import cadx.compare
+
+    monkeypatch.setattr(cadx.compare, "ASSIGNMENT_SIZE_LIMIT", 6)
+    small_left = [_hole(n, x) for n, x in ((1, 10.0), (2, 30.0), (3, 50.0))]
+    small_right = [_hole(n, x) for n, x in ((1, 0.0), (2, 15.0), (3, 35.0), (4, 55.0))]
+    big_left = [_hole(n, 10.0 + 20.0 * (n - 1), label="rail") for n in range(1, 7)]
+    big_right = [_hole(1, 0.0, label="rail")] + [_hole(n + 1, 15.0 + 20.0 * (n - 1), label="rail") for n in range(1, 7)]
+
+    features = _features(tmp_path, small_left + big_left, small_right + big_right)
+
+    # Under the limit: the added hole is the one at x = 0 (displacement pairing).
+    assert _hid(1) in features["added"]
+    assert features["renumbered"] == {_hid(n): _hid(n + 1) for n in (1, 2, 3)}
+    # Over the limit: each id keeps its number, so the last one is "added".
+    assert _hid(7, "rail") in features["added"]
+    assert _hid(1, "rail") not in features["added"]
+    assert all("rail" not in left_id for left_id in features["renumbered"])
+    assert features["removed"] == []
+
+
+def test_default_size_limit_bounds_the_assignment_cost():
+    # 1.5 s at 400 and 25 s at 1024 on the reference machine (cubic); the
+    # limit keeps the worst group to a few seconds.
+    from cadx.compare import ASSIGNMENT_SIZE_LIMIT
+
+    assert 200 < ASSIGNMENT_SIZE_LIMIT <= 600

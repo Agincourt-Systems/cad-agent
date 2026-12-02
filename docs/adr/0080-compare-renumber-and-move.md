@@ -209,3 +209,19 @@ which pass one decides (below); no failure criterion was triggered.
 - **Gate.** Fast suite 786 passed, 22 skipped; every `tests/test_compare*.py`
   including the `kernel` tests 109 passed; `ruff check src tests` and
   `python3 -m mypy` clean.
+
+## Addendum (2026-12-01, coordinator): size limit
+
+Measured after merge, pass two alone on one group of hand-written holes:
+1.5 s at 400 features, 24.6 s at 1,024 (plate widened by 1.37), and 196 s at
+2,025. The id pass it replaced was linear. A cubic cost with no bound is not
+acceptable in a command an agent calls between edits, so
+`compare.ASSIGNMENT_SIZE_LIMIT = 500` bounds the assignment: a group whose
+square problem would have more than 500 rows (`n + m - k`) is paired by id,
+which is the ADR 0071 rule. That rule gives the same result as the
+assignment whenever detection order did not change (the hard constraints
+above), so only the renumber-and-move case on a group of more than about 500
+leftover features keeps the ADR 0071 mispairing. A faster solver or a
+spatial index would lift the limit; neither is done here. Pinned by
+`test_group_over_the_size_limit_falls_back_to_the_id_pairing`, which lowers
+the limit to 6.

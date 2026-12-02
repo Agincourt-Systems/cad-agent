@@ -327,19 +327,30 @@ def _min_cost_assignment(cost: list[list[int]]) -> list[int]:
     return assignment
 
 
+# The largest assignment problem pass two solves (rows of the square matrix:
+# left records plus right records minus shared ids). The solver is cubic in
+# pure Python: about 1.5 s at 400 rows, 25 s at 1,000, and 200 s at 2,000. A
+# larger group pairs by id, which is the ADR 0071 rule and the same result
+# whenever detection order did not change (ADR 0080 addendum).
+ASSIGNMENT_SIZE_LIMIT = 500
+
+
 def _group_displacement_pairs(lefts: list[dict[str, Any]], rights: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """Pass two for one (kind, source_object) group, records sorted by id.
 
     Makes as many pairs as there are ids on both sides, using only same-id
     pairs and same-shape pairs with usable centers, with the least total
     squared center displacement and then the most same-id pairs (ADR 0080
-    points 1 to 4).
+    points 1 to 4). A group over ``ASSIGNMENT_SIZE_LIMIT`` pairs by id alone.
     """
 
-    k = len({feature["id"] for feature in lefts} & {feature["id"] for feature in rights})
+    shared_ids = {feature["id"] for feature in lefts} & {feature["id"] for feature in rights}
+    k = len(shared_ids)
     if not k:
         return []
     n, m = len(lefts), len(rights)
+    if n + m - k > ASSIGNMENT_SIZE_LIMIT:
+        return [(feature_id, feature_id) for feature_id in sorted(shared_ids)]
     raw = [_usable_center(feature) for feature in lefts + rights]
     scaled = iter(_exact_integers([center for center in raw if center is not None]))
     centers: list[list[int] | None] = [None if center is None else next(scaled) for center in raw]
