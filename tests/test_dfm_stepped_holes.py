@@ -4,9 +4,9 @@ ADR 0066 records a counterbored hole as two coaxial ``cylindrical_hole``
 features: the narrow through bore and the wide blind bore. ``min_web`` paired
 every two holes on one object, so it measured the gap between a hole and its
 own counterbore (negative: one lies inside the other) and failed every
-counterbored hole. Two holes are steps of one hole when they are on the same
-object, have different diameters, and lie on one axis line (parallel axes,
-lines within 0.05 mm); such a pair is not a web.
+counterbored hole. Two holes on the same object that lie on one axis line
+(parallel axes, lines within 0.05 mm) are not a web, whatever their diameters
+(ADR 0086 dropped the different-diameter condition).
 
 All but the last test use synthetic ``spatial.json`` dictionaries and need no
 kernel; the last runs a real counterbored plate through ``cadx run`` and
@@ -126,15 +126,13 @@ def test_holes_of_different_size_on_parallel_displaced_axes_still_pair():
     assert violation["observed"] == pytest.approx(-2.5)
 
 
-def test_coaxial_holes_of_equal_diameter_are_not_steps():
-    """Equal bores on one axis (a hole through two walls) are not a stepped
-    hole; this change leaves their record as it was."""
+def test_coaxial_holes_of_equal_diameter_have_no_web_either():
+    """Equal bores on one axis (a hole through two walls) were paired until
+    ADR 0086: one drilling made both, and no material lies between them."""
 
     features = [_hole("feat.a", [20, 20, 1], 4.0, [0, 0, 1]), _hole("feat.b", [20, 20, 9], 4.0, [0, 0, 1])]
 
-    assert _web(features, 5.0)["violations"] == [
-        {"rule": "min_web", "features": ["feat.a", "feat.b"], "observed": 4.0, "limit": 5.0, "severity": "fail"}
-    ]
+    assert _web(features, 5.0)["violations"] == []
 
 
 @pytest.mark.parametrize(

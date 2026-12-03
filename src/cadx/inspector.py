@@ -1009,6 +1009,10 @@ def _detected_topology_features(
                 feature["height"] = extent
             elif not through:
                 feature["depth"] = extent
+            else:
+                # ADR 0086: the wall this hole passes through, so min_web can
+                # tell holes in one wall from holes in two.
+                feature["length"] = extent
             if not convex:
                 bores.append(
                     (feature, [[c + sense * extent / 2 * u for c, u in zip(center, _unit(axis), strict=True)] for sense in (1.0, -1.0)])

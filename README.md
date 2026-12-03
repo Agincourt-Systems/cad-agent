@@ -18,13 +18,12 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0085 are implemented and
+  requirement check types listed below. ADRs 0001–0086 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: a check of type `symmetry` or `visual` fails as
   "specified but not implemented". Dict geometry cannot be rotated (ADR
-  0085). `min_web` reports a false web between equal coaxial bores in two
-  walls. Proposals are in `LOG.md`.
+  0085). Proposals are in `LOG.md`.
 
 ## Development
 
@@ -269,7 +268,9 @@ cylinder carries `convex` (ADR 0066):
   `height` (axial length, mm) and `through: false`.
 - `cylindrical_hole` (`convex: false`): material around it, at any depth.
   `through: true` means the hole is open at both ends, so a hole through one
-  flange of a larger part is through. A hole that is not through (blind, or
+  flange of a larger part is through; it has `length` (mm), the length of its
+  cylinder, which is the thickness of the wall it passes through (ADR 0086).
+  A hole that is not through (blind, or
   the wide bore of a counterbore, which ends on its shoulder) has `depth` (mm),
   the length of its cylinder. An end is closed by a flat floor or shoulder, and
   by a cone, sphere, or torus about the hole's axis that comes inside the
@@ -489,14 +490,20 @@ be read as current. `cadx sweep` writes no result file and leaves
     so a cone detected on a folded sheet part widens the flat-frame authored
     hole it names. `min_hole_diameter` keeps the bore diameter, and a cone
     with no bore is not a hole.
-  - `min_web` does not pair two steps of one hole: two `cylindrical_hole`
-    features on one object whose diameters differ by more than 0.05 mm and
-    whose axes are parallel with axis lines within 0.05 mm (a counterbore's
-    narrow and wide bore). Each step still pairs with every other hole, so a
-    neighbour is measured from the wide bore. Holes on displaced axes that
-    overlap still report their negative web, and equal bores on one axis
-    still pair. On such a candidate pair a present `axis` must be three
-    finite numbers.
+  - `min_web` measures two holes between their axis lines where they share a
+    wall (ADR 0086). Two `cylindrical_hole` features on one object with
+    parallel axes and axis lines within 0.05 mm have no web: they are steps
+    of one hole (a counterbore's narrow and wide bore) or one drilling
+    through two walls. Two holes with parallel axes that both record an
+    axial span (`length` when through, `depth` otherwise) are measured by
+    the distance between their axis lines when their cylinders share a
+    height, and are not reported when they do not (holes in the two walls
+    of a channel). Each step of a counterbore still pairs with every other
+    hole in its wall, so a neighbour is measured from the wide bore. Any
+    other pair (a slot, axes that are not parallel, a hole with no `axis`
+    or no span, such as an authored hole that detection did not confirm) is
+    measured between centers. A hole's present `axis` must be three finite
+    numbers.
   - `min_bend_radius` defaults to a **conservative** `1.0 * thickness` floor. A
     fab house often forms tighter than that generic floor (e.g. SendCutSend
     verifies a 0.81 mm inside radius on 2.29 mm 5052, ~0.35 t). A design working

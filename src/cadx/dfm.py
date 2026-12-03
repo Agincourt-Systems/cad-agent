@@ -257,33 +257,16 @@ def _flat_edge_clearance(
     )
 
 
-def _pair_gap(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> float | None:
-    """Edge-to-edge gap (the web) between two features' centers.
-
-    ``None`` when either center is absent. A center that is present but not
-    three finite numbers raises ``ValueError`` naming the feature (ADR 0072).
-    """
-
-    if not feature_a.get("center") or not feature_b.get("center"):
-        return None
-    center_a = require_vector3(feature_a["center"], f"feature {feature_a.get('id')!r} center")
-    center_b = require_vector3(feature_b["center"], f"feature {feature_b.get('id')!r} center")
-    distance = sqrt(sum((a - b) ** 2 for a, b in zip(center_a, center_b, strict=True)))
-    return distance - _half_extent(feature_a) - _half_extent(feature_b)
-
-
 # Two holes lie on one axis line when the perpendicular distance between their
 # lines is at most this (mm). The inspector confirms a publication against a
 # detected cylinder by axis line within its 0.05 mm dedup tolerance and keeps
 # the publication's own centre, so a confirmed counterbore can be off by that
-# much. Below it two distinct holes are concentric to shop precision: no web
-# exists between them, and any real merged-hole sliver comes from a far larger
-# offset.
-_STEP_AXIS_TOLERANCE = 0.05
-# Two steps of one hole differ in diameter by more than this (mm), the
-# inspector's "same size" band; equal bores on one axis (a hole through two
-# walls) are separate holes and keep being paired.
-_STEP_DIAMETER_TOLERANCE = 0.05
+# much. Below it two holes are concentric to shop precision: no web exists
+# between them, and any real merged-hole sliver comes from a far larger offset.
+_SAME_AXIS_TOLERANCE = 0.05
+# Two axial intervals share a wall when they overlap by more than this (mm);
+# steps that only meet at a shoulder do not.
+_WALL_OVERLAP_TOLERANCE = 1e-6
 
 
 def _unit_axis(feature: dict[str, Any]) -> list[float] | None:
@@ -302,35 +285,73 @@ def _unit_axis(feature: dict[str, Any]) -> list[float] | None:
     return [component / norm for component in axis]
 
 
-def _steps_of_one_hole(feature_a: dict[str, Any], feature_b: dict[str, Any]) -> bool:
-    """True when two features are steps of one stepped hole (a counterbore).
+def _axial_reach(feature: dict[str, Any]) -> float | None:
+    """How far a hole's cylinder reaches from its ``center`` along its axis (mm).
 
-    Both must be ``cylindrical_hole`` records on the same object with
-    different diameters, parallel axes (either sense), and axis lines within
-    ``_STEP_AXIS_TOLERANCE``. Centres sit at each step's mid-depth, so they
-    differ along the axis; only the perpendicular offset is compared. The
-    caller has already validated both centres.
+    The span is ``length`` for a through hole and ``depth`` otherwise (ADR
+    0086). A detected hole's center is the middle of its cylinder, so the
+    reach is half the span. A publication keeps the center its author gave,
+    which may sit on either face of the wall, so its reach is the whole span:
+    ``center ± span`` then contains the cylinder wherever the center is.
+    ``None`` when the record has no span that is a positive finite number.
     """
 
-    if feature_a.get("kind") != _HOLE or feature_b.get("kind") != _HOLE:
-        return False
-    if feature_a.get("diameter") is None or feature_b.get("diameter") is None:
-        return False
-    if abs(float(feature_a["diameter"]) - float(feature_b["diameter"])) <= _STEP_DIAMETER_TOLERANCE:
-        return False
-    axis_a, axis_b = _unit_axis(feature_a), _unit_axis(feature_b)
-    if axis_a is None or axis_b is None:
-        return False
+    span = feature.get("length" if feature.get("through") else "depth")
+    if isinstance(span, bool) or not isinstance(span, (int, float)) or not 0.0 < span < float("inf"):
+        return None
+    return float(span) / 2.0 if feature.get("detected") else float(span)
+
+
+class _WebEnd:
+    """One feature as ``min_web`` measures it, computed once per feature.
+
+    ``center`` is ``None`` when the record has none; ``unit`` and ``reach``
+    are set only for a ``cylindrical_hole`` (a slot's ``axis`` is its length
+    direction, not a through axis). Raises ``ValueError`` naming the feature
+    for a present center or hole axis that is not three finite numbers (ADR
+    0072).
+    """
+
+    __slots__ = ("center", "half_extent", "note", "reach", "unit")
+
+    def __init__(self, feature: dict[str, Any], countersinks: dict[str, dict[str, Any]]) -> None:
+        measured, self.note = _at_surface(feature, countersinks)
+        self.half_extent = _half_extent(measured)
+        self.center: list[float] | None = None
+        if feature.get("center"):
+            self.center = require_vector3(feature["center"], f"feature {feature.get('id')!r} center")
+        is_hole = feature.get("kind") == _HOLE
+        self.unit = _unit_axis(feature) if is_hole else None
+        self.reach = _axial_reach(feature) if is_hole else None
+
+
+def _web_gap(end_a: _WebEnd, end_b: _WebEnd) -> float | None:
+    """The web between two features with centers (mm), or ``None`` for no web.
+
+    ADR 0086. Two holes with parallel axes on one axis line have no web: they
+    are steps of one hole or one drilling through several walls. Two holes
+    with parallel axes that both record an axial reach have a web only where
+    their cylinders share a height, and it is measured between the axis
+    lines. Every other pair is measured between centers.
+    """
+
+    assert end_a.center is not None and end_b.center is not None
+    delta = [b - a for a, b in zip(end_a.center, end_b.center, strict=True)]
+    distance_squared = sum(d * d for d in delta)
+    unit_a, unit_b = end_a.unit, end_b.unit
     # The inspector's parallel test (``inspector._axes_parallel``).
-    if abs(sum(a * b for a, b in zip(axis_a, axis_b, strict=True))) < 1 - 1e-4:
-        return False
-    delta = [float(a) - float(b) for a, b in zip(feature_a["center"], feature_b["center"], strict=True)]
-    length_squared = sum(d * d for d in delta)
-    for axis in (axis_a, axis_b):
-        along = sum(d * u for d, u in zip(delta, axis, strict=True))
-        if sqrt(max(length_squared - along * along, 0.0)) > _STEP_AXIS_TOLERANCE:
-            return False
-    return True
+    if unit_a is not None and unit_b is not None and abs(sum(a * b for a, b in zip(unit_a, unit_b, strict=True))) >= 1 - 1e-4:
+        alongs = [abs(sum(d * u for d, u in zip(delta, unit, strict=True))) for unit in (unit_a, unit_b)]
+        offsets = [sqrt(max(distance_squared - along * along, 0.0)) for along in alongs]
+        if max(offsets) <= _SAME_AXIS_TOLERANCE:
+            return None
+        if end_a.reach is not None and end_b.reach is not None:
+            if end_a.reach + end_b.reach - min(alongs) <= _WALL_OVERLAP_TOLERANCE:
+                return None
+            # The two axes agree to 1e-4, so the offsets do too; the smaller
+            # one is the smaller web.
+            return min(offsets) - end_a.half_extent - end_b.half_extent
+    return sqrt(distance_squared) - end_a.half_extent - end_b.half_extent
 
 
 def _countersinks(features: list[Any]) -> dict[str, dict[str, Any]]:
@@ -464,32 +485,48 @@ def _rule_min_web(rule, features, index, check, countersinks):
     """Two features on the same object whose edges are closer than the limit.
 
     A countersunk hole's edge is its countersink's surface edge (ADR 0079).
-    Two steps of one hole (a counterbore's narrow and wide bore, ADR 0066)
-    have no web between them and are not reported; each step still pairs
-    with every other hole.
+    Two holes are measured between their axis lines where they share a wall,
+    and holes on one axis line or in different walls have no web (ADR 0086,
+    :func:`_web_gap`).
     """
 
     relevant = [feature for feature in features if feature.get("kind") in _EDGE_KINDS]
+    # Filled on first use, so a feature that is never paired (unsourced, or
+    # alone on its object) is never validated, as before ADR 0086.
+    ends: dict[int, _WebEnd] = {}
+
+    def end_of(position: int) -> _WebEnd:
+        if position not in ends:
+            ends[position] = _WebEnd(relevant[position], countersinks)
+        return ends[position]
+
     violations = []
     for i in range(len(relevant)):
+        feature_a = relevant[i]
+        source = feature_a.get("source_object")
+        # Only pair features that share a named owning object; two unsourced
+        # features (None == None) are not necessarily on the same part.
+        if source is None:
+            continue
+        # One owning object per outer feature, so its limit is resolved once.
+        limit: float | None = None
+        limit_resolved = False
         for j in range(i + 1, len(relevant)):
-            feature_a, feature_b = relevant[i], relevant[j]
-            source_a = feature_a.get("source_object")
-            # Only pair features that share a named owning object; two unsourced
-            # features (None == None) are not necessarily on the same part.
-            if source_a is None or source_a != feature_b.get("source_object"):
+            feature_b = relevant[j]
+            if source != feature_b.get("source_object"):
                 continue
-            measured_a, note_a = _at_surface(feature_a, countersinks)
-            measured_b, note_b = _at_surface(feature_b, countersinks)
-            gap = _pair_gap(measured_a, measured_b)
-            limit = _limit(rule, _resolve_thickness(check, _owning_object(index, feature_a)))
+            end_a, end_b = end_of(i), end_of(j)
+            if end_a.center is None or end_b.center is None:
+                continue
+            if not limit_resolved:
+                limit = _limit(rule, _resolve_thickness(check, _owning_object(index, feature_a)))
+                limit_resolved = True
+            gap = _web_gap(end_a, end_b)
             if gap is None or limit is None:
                 continue
-            # Tested only for a too-small gap, so a pair that passes never has
-            # its axes read or validated.
-            if gap < limit and not _steps_of_one_hole(feature_a, feature_b):
+            if gap < limit:
                 ids = [feature_a["id"], feature_b["id"]]
-                violations.append(_violation(rule["rule"], ids, gap, limit, [note_a, note_b]))
+                violations.append(_violation(rule["rule"], ids, gap, limit, [end_a.note, end_b.note]))
     return violations
 
 
