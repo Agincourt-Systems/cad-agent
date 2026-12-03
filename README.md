@@ -499,10 +499,14 @@ be read as current. `cadx sweep` writes no result file and leaves
     the distance between their axis lines when their cylinders share a
     height, and are not reported when they do not (holes in the two walls
     of a channel). Each step of a counterbore still pairs with every other
-    hole in its wall, so a neighbour is measured from the wide bore. Any
-    other pair (a slot, axes that are not parallel, a hole with no `axis`
-    or no span, such as an authored hole that detection did not confirm) is
-    measured between centers. A hole's present `axis` must be three finite
+    hole in its wall, so a neighbour is measured from the wide bore. A
+    through hole with no `length` (a hole that only a publication
+    describes) spans the material thickness when the check states
+    `thickness` or the object carries sheet metadata; the bounding box is
+    not used for this. State `length` or `depth` on a published hole to
+    give its span directly. Any other pair (a slot, axes that are not
+    parallel, a hole with no `axis` or no span) is measured between
+    centers. A hole's present `axis` must be three finite
     numbers.
   - `min_bend_radius` defaults to a **conservative** `1.0 * thickness` floor. A
     fab house often forms tighter than that generic floor (e.g. SendCutSend

@@ -285,21 +285,50 @@ def _unit_axis(feature: dict[str, Any]) -> list[float] | None:
     return [component / norm for component in axis]
 
 
-def _axial_reach(feature: dict[str, Any]) -> float | None:
+def _positive_float(value: Any) -> float | None:
+    """``value`` as a float when it is a positive finite number, else ``None``."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 < value < float("inf"):
+        return None
+    return float(value)
+
+
+def _stated_thickness(check: dict[str, Any], obj: dict[str, Any] | None) -> float | None:
+    """The material thickness someone stated (mm), or ``None``.
+
+    The check's ``thickness``, else the owning object's sheet metadata (ADR
+    0050). Unlike :func:`_resolve_thickness` it never falls back to the
+    bounding box, whose smallest dimension is a channel's width, not its
+    wall (ADR 0086, addendum 1).
+    """
+
+    for value in (check.get("thickness"), _sheet_meta(obj).get("thickness")):
+        thickness = _positive_float(value)
+        if thickness is not None:
+            return thickness
+    return None
+
+
+def _axial_reach(feature: dict[str, Any], thickness: float | None = None) -> float | None:
     """How far a hole's cylinder reaches from its ``center`` along its axis (mm).
 
     The span is ``length`` for a through hole and ``depth`` otherwise (ADR
-    0086). A detected hole's center is the middle of its cylinder, so the
-    reach is half the span. A publication keeps the center its author gave,
-    which may sit on either face of the wall, so its reach is the whole span:
-    ``center ± span`` then contains the cylinder wherever the center is.
-    ``None`` when the record has no span that is a positive finite number.
+    0086). A through hole with no ``length`` spans ``thickness``, the stated
+    material thickness, when that is given (addendum 1). A detected hole's
+    center is the middle of its cylinder, so the reach is half the span. A
+    publication keeps the center its author gave, which may sit on either
+    face of the wall, so its reach is the whole span: ``center ± span`` then
+    contains the cylinder wherever the center is. ``None`` when no span that
+    is a positive finite number is known.
     """
 
-    span = feature.get("length" if feature.get("through") else "depth")
-    if isinstance(span, bool) or not isinstance(span, (int, float)) or not 0.0 < span < float("inf"):
-        return None
-    return float(span) / 2.0 if feature.get("detected") else float(span)
+    through = feature.get("through")
+    span = _positive_float(feature.get("length" if through else "depth"))
+    if span is None:
+        if not through or thickness is None:
+            return None
+        span = thickness
+    return span / 2.0 if feature.get("detected") else span
 
 
 class _WebEnd:
@@ -307,14 +336,17 @@ class _WebEnd:
 
     ``center`` is ``None`` when the record has none; ``unit`` and ``reach``
     are set only for a ``cylindrical_hole`` (a slot's ``axis`` is its length
-    direction, not a through axis). Raises ``ValueError`` naming the feature
+    direction, not a through axis). ``thickness`` is the stated material
+    thickness of the owning object, if any (:func:`_stated_thickness`). Raises ``ValueError`` naming the feature
     for a present center or hole axis that is not three finite numbers (ADR
     0072).
     """
 
     __slots__ = ("center", "half_extent", "note", "reach", "unit")
 
-    def __init__(self, feature: dict[str, Any], countersinks: dict[str, dict[str, Any]]) -> None:
+    def __init__(
+        self, feature: dict[str, Any], countersinks: dict[str, dict[str, Any]], thickness: float | None = None
+    ) -> None:
         measured, self.note = _at_surface(feature, countersinks)
         self.half_extent = _half_extent(measured)
         self.center: list[float] | None = None
@@ -322,7 +354,7 @@ class _WebEnd:
             self.center = require_vector3(feature["center"], f"feature {feature.get('id')!r} center")
         is_hole = feature.get("kind") == _HOLE
         self.unit = _unit_axis(feature) if is_hole else None
-        self.reach = _axial_reach(feature) if is_hole else None
+        self.reach = _axial_reach(feature, thickness) if is_hole else None
 
 
 def _web_gap(end_a: _WebEnd, end_b: _WebEnd) -> float | None:
@@ -497,7 +529,9 @@ def _rule_min_web(rule, features, index, check, countersinks):
 
     def end_of(position: int) -> _WebEnd:
         if position not in ends:
-            ends[position] = _WebEnd(relevant[position], countersinks)
+            feature = relevant[position]
+            thickness = _stated_thickness(check, _owning_object(index, feature))
+            ends[position] = _WebEnd(feature, countersinks, thickness)
         return ends[position]
 
     violations = []

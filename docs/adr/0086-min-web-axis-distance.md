@@ -147,3 +147,66 @@ All success criteria are met; no failure criterion was triggered.
   distance, so an authored hole that detection did not confirm (a
   sheet-metal hole authored in the flat frame, for example) next to a
   counterbore still reports a web that is too large.
+
+## Addendum 1 (2026-12-03) — a through hole without a length spans a known thickness
+
+**Source:** LOG.md, 2026-12-03, "Findings 1 to 4 fixed", proposal 2.
+
+**Motivation.** Decision 4 keeps the center distance for any pair in which a
+hole has no axial span. A detected hole always has one. A hole that only a
+publication describes has none unless its author wrote `length` or `depth`:
+every hole of a dict-geometry design, a `publish_feature` hole that detection
+did not confirm, and a record from an older cadx. Such a hole next to a hole
+whose center is at another height (a counterbore's wide bore, or a
+publication centered on the other face) still reports a web that is too
+large. For a through hole the span is often known from another fact: the
+material thickness the check states, or the sheet thickness that
+`publish_sheet_metal` records on the object (ADR 0050).
+
+**Decision.**
+
+1. A `cylindrical_hole` with `through: true` and no `length` that is a
+   positive finite number takes the material thickness as its span, when the
+   thickness is known from the check's `thickness` or, failing that, from the
+   owning object's `sheet` metadata. The reach rules of decision 3 then
+   apply unchanged: half the span for a detected hole, the whole span for a
+   publication.
+2. The bounding-box fallback of `dfm._resolve_thickness` is not a source.
+   It is the part's smallest dimension, which for a channel made without the
+   sheet-metal API is its width; a span that long would put the holes of two
+   walls in one wall (the rejected option above).
+3. A recorded `length` always wins. A hole that is not through, has no
+   `axis`, or is on an object with neither source is measured as before.
+
+**Success criteria.** A published through hole with an `axis` and no
+`length`, beside a counterbore's wide bore, reports the web between the axis
+lines when the check states `thickness` or the object carries sheet metadata.
+Two published through holes centered on opposite faces of one wall do the
+same. With neither source, or for a hole that is not through or has no axis,
+the reported number is the one before this addendum. Published holes in two
+walls further apart than twice the thickness are not paired.
+
+**Failure criteria.** A change in any pair in which both holes record a span.
+A hole whose span comes from the bounding box.
+
+**Known limit.** Two walls closer together than the material is thick are
+taken as one wall for published holes without a `length`.
+
+**After Action Report.** All criteria are met. `tests/test_dfm_min_web_thickness_span.py`
+adds 22 tests, one of them with the kernel; 7 failed before the change. The
+15 that passed pin what must not change: the bounding-box thickness is not a
+span, holes that are not through or have no usable axis, seven unusable
+sheet thicknesses, published holes in two walls, a recorded `length` over a
+stated thickness of 40 mm, and a real bracket. No existing assertion
+changed (157 DFM, sheet-frame, and dedup tests pass).
+
+The real bracket corrected the proposal this addendum came from. It named a
+sheet-metal hole authored in the flat frame as the example. On a real
+bracket whose flat and folded frames agree on the base flange
+(`center_width=True`), detection confirms the authored holes, they gain
+`length`, and the web to a counterbore was already 4.0 mm after the main
+decision. Where the two frames differ (the default, and every flange past a
+bend) an authored hole and a detected bore are compared across frames, and
+no span makes that number meaningful; `exclude_detected: true` remains the
+way to scope such a check (ADR 0051). What this addendum changes in practice
+is dict-geometry designs and publications that detection did not confirm.
