@@ -356,19 +356,49 @@ def validate_check(check: Any) -> str | None:
     return "; ".join(problems) if problems else None
 
 
+def _id_problems(checks: list[Any]) -> list[str]:
+    """Return every check id that is repeated or is not a string or an integer (ADR 0089).
+
+    The id names a check in ``checks.json``, in ``failed``, in a sweep
+    directory, and in ``cadx compare``, which reads an integer id as its
+    decimal string; so ``7`` and ``"7"`` are one id here too. An entry that
+    is not a mapping or has no ``id`` is skipped: it fails alone under a
+    fallback id when it is evaluated.
+    """
+
+    problems: list[str] = []
+    first_use: dict[str, int] = {}
+    for position, check in enumerate(checks):
+        if not (isinstance(check, dict) and "id" in check):
+            continue
+        check_id = check["id"]
+        if isinstance(check_id, int) and not isinstance(check_id, bool):
+            check_id = str(check_id)
+        if not isinstance(check_id, str):
+            problems.append(f"checks[{position}] has an id that is not a string or an integer: {check_id!r}")
+        elif check_id in first_use:
+            problems.append(f"checks[{position}] repeats the id {check_id!r} of checks[{first_use[check_id]}]")
+        else:
+            first_use[check_id] = position
+    return problems
+
+
 def load_checks(requirements_path: Path) -> list[Any]:
     """Load a requirements file and return its checks (ADR 0069).
 
     Raises :class:`RequirementsFileError` naming the path and every problem
     when the file cannot be loaded, has a top-level key outside
-    ``_REQUIREMENTS_SCHEMA``, or defines no checks. The entries themselves
-    are not judged here; each is validated in
+    ``_REQUIREMENTS_SCHEMA``, defines no checks, or has a check id that is
+    repeated or is not a string or an integer (ADR 0089). The entries are
+    not otherwise judged here; each is validated in
     :func:`cadx.evaluate._evaluate_check`.
     """
 
     requirements = load_requirements(requirements_path)
     problems = _schema_problems(requirements, _REQUIREMENTS_SCHEMA, "a requirements file")
     checks = requirements.get("checks")
+    if isinstance(checks, list):
+        problems.extend(_id_problems(checks))
     if checks is None or checks == []:
         # A gate that checks nothing must never report a pass. Any other
         # non-list value is already reported as "must be a list".

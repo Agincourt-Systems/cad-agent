@@ -18,7 +18,7 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0088 are implemented and
+  requirement check types listed below. ADRs 0001–0089 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: a check of type `symmetry` or `visual` fails as
@@ -555,6 +555,14 @@ something:
   numbers; anything else (two components, a boolean, a string, NaN) is such
   an `error`, naming the feature and field (ADR 0072). An entry with no `id` is reported as
   `check[<position>]`.
+- Check ids name the checks everywhere (`failed`, `report.md`, the sweep
+  directory, `cadx compare`), so the file is rejected when they cannot
+  (ADR 0089): each `id` must be a string or an integer, and no two checks
+  may share one (`id: 7` and `id: "7"` are the same id). `cadx evaluate`,
+  `sweep`, and `loop` then exit 1 before anything runs, with `requirements
+  file PATH: checks[2] repeats the id 'width' of checks[0]` or `checks[1]
+  has an id that is not a string or an integer: 7.5`. Sub-check ids inside a
+  `parametric` check are local to it and are not judged.
 - Every check is validated against the key table below before it runs
   (ADR 0060). An unknown key (for example the typo `equal: 80`), a missing
   required key, a value of the wrong kind, a list shorter than the table
