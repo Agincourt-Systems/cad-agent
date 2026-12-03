@@ -136,3 +136,12 @@
   small, and say that a simpler design that misses the bound should be
   reported, not worked around.
 
+
+- 2026-12-03: A better measure can need a fact the record does not carry.
+  `min_web` measured between hole centers, which is wrong for a counterbore.
+  Measuring between axis lines fixed that and would have added a false web
+  between nearly aligned holes in the two walls of a channel, a case the
+  center distance got right by accident because the walls are far apart.
+  Before replacing a measure, list the cases the old one passes for the
+  wrong reason; here the fix needed a through hole's length in
+  `spatial.json` first.

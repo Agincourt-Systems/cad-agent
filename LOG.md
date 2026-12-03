@@ -1342,3 +1342,80 @@ give a wrong answer on an ordinary part.
 23. Detected slot `length` can differ from the drawn length in the 12th
     digit (29.999999999994856 for 30).
 
+
+## 2026-12-03 — Findings 1 to 4 fixed (ADRs 0086–0089)
+
+The user asked for the first four of the 23 findings at the end of the entry
+above: the ones that can give a wrong answer on an ordinary part. Claude did
+them directly, without sub-agents, one stacked branch per ADR.
+
+| Finding | ADR / branch | Result |
+|---|---|---|
+| 1 | 0086 `claude/adr-0086-min-web-axis-distance` | `min_web` measures two holes between their axis lines where they share a wall. Holes on one axis line have no web whatever their diameters (a cross hole through two walls of a clevis). Holes in different walls are not paired. A detected through hole records `length`, its wall's thickness, which the wall test needs. |
+| 2 | 0087 `claude/adr-0087-dict-center-of-mass` | A placement, or a resolved mate, moves a dict publication's `mass_properties.center_of_mass` with its bounding box. ADR 0085 decision 5 is superseded for that key. |
+| 3 | 0088 `claude/adr-0088-mate-frame-orientation` | A `{"position", "orientation"}` mate frame on a real shape means the `Location` with the same numbers, so the rotation it records is applied. |
+| 4 | 0089 `claude/adr-0089-unique-check-ids` | `requirements.load_checks` rejects a file in which two checks share an id or an id is not a string or an integer. `cadx evaluate`, `sweep`, and `loop` exit 1 before anything runs. |
+
+Notes on the work:
+
+- **Finding 1 needed a new fact.** The obvious correction, measuring every
+  parallel pair between axis lines, would have reported a false web between
+  nearly aligned holes in the two walls of a channel, which the center
+  distance passes only because the walls are far apart. Telling one wall
+  from two needs each hole's extent along its axis, and a through hole
+  recorded none. Hence `length`.
+- **`min_web` got faster, and is still quadratic.** The rule computes each
+  feature's center, axis, radius, and reach once instead of once per pair:
+  0.52 s at 484 holes on one object (1.19 s before) and 9.1 s at 2,025
+  (19.3 s before).
+- **End-to-end probe.** A real clevis with a cross hole, a counterbore
+  beside a plain hole in its floor, an arm mated through a rotated mapping
+  frame, and a placed dict weight: `cadx run` records the ear holes with
+  `length` 3.0; `cadx evaluate` reports one `min_web` violation, the
+  counterbore to the plain hole at 4.0 mm (10 - 4 - 2), and nothing for the
+  ears; the arm's box runs along Y with `placement.orientation` 90 about Z;
+  the weight's center of mass is at `[105, 5, 5]`; and a requirements file
+  with a repeated id exits 1 with no `checks.json`.
+
+Behavior changes a user will see:
+
+- `min_web` reports no web between coaxial holes of equal diameter, and
+  reports a smaller web (the true one) between a hole and a neighbouring
+  counterbore. A check that passed can now fail on that pair.
+- A hole's `axis`, when present, must be three finite numbers on every
+  `min_web` check; it used to be read only for a pair already too close.
+- Every detected through `cylindrical_hole` has a new `length` key, so a
+  `cadx compare` of a run from an older cadx against a new one shows each
+  such hole as changed.
+- A placed dict publication's center of mass moves by the placement
+  position. A design that wrote it in assembly coordinates to work around
+  the defect is moved twice.
+- A mate whose frame is a mapping with a non-zero `orientation` rotates the
+  part. Before, the part was left unrotated.
+- A requirements file with a repeated id, or an id that is `null`, a
+  boolean, a float, a list, or a mapping, is rejected. It used to evaluate.
+
+Gate on the final source commit `402e31a`: `2416 passed in 505.57s` (extended
+suite); fast suite `1830 passed, 27 skipped, 375 deselected in 66.24s`
+blocked and `1830 passed, 586 deselected in 69.81s` unblocked; `ruff check
+src tests` and `python3 -m mypy` (29 source files) clean. The extended
+suite on the ADR 0086 commit alone was `2362 passed in 545.97s`.
+
+Findings 5 to 23 of the entry above remain open. Found during this work, out
+of scope, not fixed (proposals):
+
+1. `min_web` compares every pair of holes on one object: 9.1 s at 2,025
+   holes. A grid index over hole centers, as `compare` and the countersink
+   lookup use, would make it near linear.
+2. A hole with no axial span keeps the center distance in `min_web`. An
+   authored hole that detection did not confirm (a sheet-metal hole authored
+   in the flat frame) next to a counterbore still reports a web that is too
+   large.
+3. An entry without an `id` is reported as `check[<position>]`, which can
+   equal an id another entry states; `compare` then rejects the
+   `checks.json`.
+4. The ids of a `parametric` check's sub-checks are not required to be
+   unique.
+5. A mapping placement on a real shape is an error (ADR 0081), while a
+   mapping mate frame on a real shape is now applied (ADR 0088). The two
+   forms could mean the same thing.

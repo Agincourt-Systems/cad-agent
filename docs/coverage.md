@@ -270,6 +270,24 @@ CLI is the agent-facing interface. Those tests exercise:
   brute-force search on 255 cases; the sparse solver equals the dense one
   and an exhaustive search; a non-finite value in either run's files stops
   the command naming the file and path.
+- Web between holes (ADR 0086, `tests/test_dfm_min_web_axis_distance.py`):
+  coaxial bores in two walls, a counterbore beside a hole, a tilted pair,
+  and steps of neighbouring counterbores, on records and on a real channel
+  and plate; ten kinds of pair without a span or parallel axes keep the
+  center distance; only a through hole gains `length`.
+- Dict center of mass (ADR 0087, `tests/test_dict_center_of_mass.py`): the
+  point moves with the box for every placement form and for a synthetic
+  mate, through `cadx run` to the assembly center of mass; an unplaced dict
+  and the other mass properties are pinned unchanged; eight malformed
+  values name the part and field.
+- Mapping mate frames (ADR 0088,
+  `tests/test_mate_frame_mapping_orientation.py`): five rotated frames give
+  the record the `Location` spelling gives, to 1e-9; one pose is checked by
+  hand; frames without a rotation are pinned unchanged.
+- Check ids (ADR 0089, `tests/test_unique_check_ids.py`): repeats, `7`
+  against `"7"`, and six id types are rejected by position through
+  `load_checks`, `evaluate`, `sweep`, and `loop`; an accepted file gives a
+  `checks.json` that `compare` reads.
 
 Known gaps:
 
@@ -300,6 +318,9 @@ Known gaps:
   by id (ADR 0080 addenda), so the renumber-and-move case is still misread
   there.
 - Dict geometry is translated only; a rotation is an error (ADR 0085).
+- `min_web` measures a hole with no recorded axial span (an authored hole
+  that detection did not confirm) between centers, and is quadratic in the
+  holes of one object (LOG 2026-12-03).
 - A hole whose closing face is a B-spline or a general surface of revolution
   is judged by the end probes alone (LOG 2026-12-02).
 
