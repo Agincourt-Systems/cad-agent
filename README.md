@@ -18,7 +18,7 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0086 are implemented and
+  requirement check types listed below. ADRs 0001–0087 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: a check of type `symmetry` or `visual` fails as
@@ -777,9 +777,13 @@ shape, or a `Location` that `located()` rejects fails the run with a
 an unknown mapping key. An empty shape with a placement is accepted
 unchanged.
 
-A dict publication is translated only: its `bbox` moves by the placement
-position, and its other keys (`mass_properties` included) are copied as
-written. A placement with a rotation (any orientation component above 1e-9
+A dict publication is translated only: its `bbox` and its
+`mass_properties.center_of_mass` move by the placement position (ADR 0087),
+and its other keys are copied as written (`matrix_of_inertia` is about the
+part centroid, so a translation does not change it). A center of mass that
+is to be moved must be three finite numbers, or the run fails with a
+`ValueError` naming `object '<label>' mass_properties.center_of_mass`. A
+placement with a rotation (any orientation component above 1e-9
 degrees, as a mapping or a `Location`) on dict geometry therefore fails the
 run with a `ValueError` naming `object '<label>' placement orientation`
 (ADR 0085); give the bbox already rotated with a position-only placement, or

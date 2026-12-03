@@ -83,8 +83,34 @@ def _translate_bbox(bbox: dict[str, list[float]], position: list[float], name: s
 
 
 
+def _translate_center_of_mass(mass_properties: Any, position: list[float], name: str) -> Any:
+    """Shift a synthetic publication's center of mass by a placement translation (mm).
+
+    Returns a copy of ``mass_properties`` with ``center_of_mass`` moved by the
+    validated 3-vector ``position`` (ADR 0087). A value that is not a mapping,
+    or has no center of mass (absent or ``None``), is returned as given. A
+    center of mass that is not three finite numbers raises ``ValueError``
+    starting with ``name``. ``matrix_of_inertia`` is about the part centroid
+    (ADR 0037), so a translation leaves it as written.
+    """
+
+    if not isinstance(mass_properties, dict) or mass_properties.get("center_of_mass") is None:
+        return mass_properties
+    center = require_vector3(mass_properties["center_of_mass"], name)
+    moved = [value + offset for value, offset in zip(center, position, strict=True)]
+    return {**mass_properties, "center_of_mass": moved}
+
+
+
 def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
-    """Convert a registry publication to JSON-safe spatial facts."""
+    """Convert a registry publication to JSON-safe spatial facts.
+
+    A dict publication with a placement has its ``bbox`` and its
+    ``mass_properties.center_of_mass`` translated by the placement position
+    (ADRs 0014, 0087); its other keys are copied as written. Raises
+    ``ValueError`` naming the part and field for a malformed placement,
+    synthetic bbox corner, or center of mass to be moved (ADR 0072).
+    """
 
     label = entry["label"]
     obj = entry["object"]
@@ -105,6 +131,10 @@ def normalize_published(entry: dict[str, Any]) -> dict[str, Any]:
         position = translation_only(placement, placement_name)
         if position is not None and "bbox" in normalized:
             normalized["bbox"] = _translate_bbox(normalized["bbox"], position, bbox_name)
+        if position is not None and "mass_properties" in normalized:
+            normalized["mass_properties"] = _translate_center_of_mass(
+                normalized["mass_properties"], position, f"object {label!r} mass_properties.center_of_mass"
+            )
     else:
         placed = placed_object(entry)
         bbox_method = getattr(placed, "bounding_box", None)

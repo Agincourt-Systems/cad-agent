@@ -1,6 +1,7 @@
 # ADR 0085 — A rotation that dict geometry cannot apply fails
 
-- **Status:** accepted
+- **Status:** accepted; decision 5 is superseded for `center_of_mass` by
+  ADR 0087, which moves a dict's center of mass with its placement position
 - **Date:** 2026-12-02
 - **Source:** LOG.md, 2026-12-01, "The 14 follow-up proposals implemented
   (ADRs 0078–0082)", proposal 9 (D9)

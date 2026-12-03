@@ -147,15 +147,16 @@ def test_run_of_dict_geometry_with_a_rotation_fails(tmp_path, orientation):
     assert result.stderr == ""
 
 
-# The record a zero-orientation dict placement produced before ADR 0085:
-# only the bounding box moves; mass properties and topology are copied.
+# The record of a zero-orientation dict placement: the bounding box and,
+# since ADR 0087, the center of mass move; the other mass properties and the
+# topology are copied.
 _ZERO_RECORD = {
     "bbox": {"max": [140.0, 10.0, 4.0], "min": [100.0, 0.0, 0.0], "size": [40.0, 10.0, 4.0]},
     "bbox_local": {"max": [40, 10, 4], "min": [0, 0, 0], "size": [40, 10, 4]},
     "id": "obj.arm",
     "label": "arm",
     "mass_properties": {
-        "center_of_mass": [20, 5, 2],
+        "center_of_mass": [120.0, 5.0, 2.0],
         "matrix_of_inertia": [[1, 0, 0], [0, 2, 0], [0, 0, 3]],
         "volume": 1600.0,
     },
@@ -175,7 +176,7 @@ _ZERO_RECORD = {
     ],
     ids=["zero", "signed-zero", "residue", "no-orientation", "list"],
 )
-def test_run_of_dict_geometry_without_a_rotation_is_unchanged(tmp_path, placement, orientation):
+def test_run_of_dict_geometry_without_a_rotation_moves_only_the_box_and_the_center_of_mass(tmp_path, placement, orientation):
     result, _payload, diagnostics = _run_design(tmp_path, _publish_arm(placement))
 
     assert result.returncode == 0, result.stderr
