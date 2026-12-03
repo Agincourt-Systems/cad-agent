@@ -18,7 +18,7 @@ stable.
 - Works: `cadx run`, `inspect`, `render`, `shots`, `evaluate`, `sweep`,
   `compare`, `bom`, `loop`, `publish`; build123d parts, assemblies with mates,
   sheet metal with flats and bend tables, materials, mass properties, and the
-  requirement check types listed below. ADRs 0001–0087 are implemented and
+  requirement check types listed below. ADRs 0001–0088 are implemented and
   merged.
 - In progress: none. No ADR is active.
 - Broken or missing: a check of type `symmetry` or `visual` fails as
@@ -755,6 +755,11 @@ publish("tower", tower,
 # or, with build123d RigidJoints defined on the shapes:
 publish("tower", tower, mate=mate(to="base", joint="plug", target_joint="socket"))
 ```
+
+A mate frame (`anchor`, `target`) is a build123d `Location`, an `[x, y, z]`
+sequence (a position), or a `{"position": [x, y, z], "orientation": [rx, ry,
+rz]}` mapping, which on a real shape means `Location((x, y, z), (rx, ry,
+rz))`: the rotation it states is applied and recorded (ADR 0088).
 
 A placement position or orientation, a mate frame given as a sequence or
 `{"position": ...}` mapping, and a synthetic publication's `bbox.min` and

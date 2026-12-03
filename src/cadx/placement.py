@@ -242,22 +242,27 @@ def translation_only(placement: Any, name: str = "placement") -> list[float] | N
 
 
 def _location_from(value: Any, name: str = "mate frame") -> Any:
-    """Coerce a mate frame (Location, 3-sequence, or position mapping) to a Location.
+    """Coerce a mate frame (Location, 3-sequence, or mapping) to a Location.
 
-    Orientation is honored only on real ``Location`` values; sequence and
-    mapping forms are translation-only by design. ``name`` starts the
-    ``ValueError`` for a malformed frame. ``value`` is never ``None``:
-    ``_mate_frames`` rejects a ``None`` frame and every caller skips a
-    ``None`` parent placement.
+    A ``{"position", "orientation"}`` mapping is the ``Location`` with the
+    same numbers (mm, Euler degrees), so the rotation it states is the one
+    applied and recorded (ADR 0088); a 3-sequence is a position. ``name``
+    starts the ``ValueError`` for a malformed frame. ``value`` is never
+    ``None``: ``_mate_frames`` rejects a ``None`` frame and every caller
+    skips a ``None`` parent placement.
     """
 
     from build123d import Location
 
     if isinstance(value, Location):
         return value
-    position = placement_position(value, name)
-    assert position is not None  # value is not None (see docstring)
-    return Location(tuple(position))
+    record = placement_record(value, name)
+    assert record is not None  # value is not None (see docstring)
+    rx, ry, rz = record["orientation"]
+    if rx != 0.0 or ry != 0.0 or rz != 0.0:
+        return Location(tuple(record["position"]), (rx, ry, rz))
+    # No rotation: the position-only Location this function always built.
+    return Location(tuple(record["position"]))
 
 
 

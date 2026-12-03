@@ -120,8 +120,9 @@ def mate(
     """Declare a mate: this part's frame joins one on ``to``, posed by ``kind``.
 
     Two spellings of the frames (ADR 0024). Explicit: ``anchor`` is a build123d
-    ``Location`` (or bare 3-sequence) on this part and ``target`` one on the
-    already-published part ``to``. Native joints: ``joint``/``target_joint``
+    ``Location`` (or a bare 3-sequence, or a ``{"position", "orientation"}``
+    mapping that means the ``Location`` with those numbers, ADR 0088) on this
+    part and ``target`` one on the already-published part ``to``. Native joints: ``joint``/``target_joint``
     name ``RigidJoint``s on the two shapes whose ``relative_location``s become
     the frames (``target_joint`` defaults to ``joint``).
 
