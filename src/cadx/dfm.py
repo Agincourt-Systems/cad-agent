@@ -22,9 +22,9 @@ hand-modelled bent part needs its bends published with ``publish_feature``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from itertools import pairwise
-from math import sqrt
+from collections.abc import Iterator, Sequence
+from itertools import pairwise, product
+from math import floor, sqrt
 from typing import Any
 
 from cadx.shared import object_index, point_segment_distance, require_vector3, spatial_list
@@ -513,55 +513,138 @@ def _rule_hole_to_edge(rule, features, index, check, countersinks):
     return violations
 
 
+# An object with fewer holes and slots than this has every pair tested.
+_WEB_INDEX_MIN = 32
+# A cell index beyond this is not exact in a float, so neighbours could land
+# cells apart; such a group has every pair tested instead.
+_WEB_INDEX_MAX_CELL = 2.0**40
+_NEIGHBOUR_CELLS = tuple(product((-1, 0, 1), repeat=3))
+
+
+def _groups_by_source(features: list[dict[str, Any]]) -> list[list[int]]:
+    """Positions of the features of each named owning object.
+
+    Groups are in order of their first feature and positions ascend within
+    a group. A feature whose ``source_object`` is ``None`` is in no group:
+    two unsourced features are not necessarily on the same part. Sources are
+    compared with ``==``, so one that cannot be a dict key (a list, from a
+    hand-written ``spatial.json``) still groups with its equals.
+    """
+
+    groups: list[list[int]] = []
+    hashed: dict[Any, list[int]] = {}
+    unhashed: list[tuple[Any, list[int]]] = []
+    for position, feature in enumerate(features):
+        source = feature.get("source_object")
+        if source is None:
+            continue
+        try:
+            members = hashed.get(source)
+            hashable = True
+        except TypeError:
+            members = next((found for other, found in unhashed if other == source), None)
+            hashable = False
+        if members is None:
+            members = []
+            groups.append(members)
+            if hashable:
+                hashed[source] = members
+            else:
+                unhashed.append((source, members))
+        members.append(position)
+    return groups
+
+
+def _web_candidates(members: list[int], ends: dict[int, _WebEnd], limit: float) -> Iterator[tuple[int, int]]:
+    """Pairs ``(i, j)``, ``i < j``, of ``members`` that can violate ``limit``.
+
+    ``members`` ascend and every one has a center. The pairs come in
+    ascending ``(i, j)`` order and include every pair for which
+    :func:`_web_gap` is below ``limit``; the caller tests each exactly.
+
+    A violation bounds the distance ``d`` between the two centers. Let ``R``
+    be the largest half extent and ``H`` the largest axial reach in the
+    group. Measured between centers, ``d < limit + 2R``. Measured between
+    axis lines, the offset from one axis is below ``limit + 2R`` and the
+    distance along the other is below ``2H``; the two axes agree to 1e-4 in
+    their dot product, so the two along-distances differ by at most
+    ``0.0142 d``, and ``d < (limit + 2R + 2H) / 0.9858``. A grid of cells
+    that wide (divided by 0.98, for rounding) holds every such pair in
+    adjacent cells.
+    """
+
+    count = len(members)
+    half_extent = max(ends[position].half_extent for position in members)
+    reach = max((ends[position].reach or 0.0) for position in members)
+    cutoff = (limit + 2.0 * half_extent + 2.0 * reach) / 0.98
+    if cutoff <= 0.0:
+        return
+    cells: dict[tuple[int, int, int], list[int]] = {}
+    # Written as ``<`` tests so that a NaN or infinite cutoff, and a cell
+    # index too large to be exact, all take the full scan.
+    usable = count >= _WEB_INDEX_MIN and cutoff < float("inf")
+    if usable:
+        for position in members:
+            center = ends[position].center
+            assert center is not None
+            scaled = [component / cutoff for component in center]
+            if not all(abs(value) < _WEB_INDEX_MAX_CELL for value in scaled):
+                usable = False
+                break
+            cells.setdefault((floor(scaled[0]), floor(scaled[1]), floor(scaled[2])), []).append(position)
+    if not usable:
+        for first in range(count):
+            for second in range(first + 1, count):
+                yield members[first], members[second]
+        return
+    for cell, inside in cells.items():
+        nearby = [
+            other
+            for dx, dy, dz in _NEIGHBOUR_CELLS
+            for other in cells.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ())
+        ]
+        nearby.sort()
+        for position in inside:
+            for other in nearby:
+                if other > position:
+                    yield position, other
+
+
 def _rule_min_web(rule, features, index, check, countersinks):
     """Two features on the same object whose edges are closer than the limit.
 
     A countersunk hole's edge is its countersink's surface edge (ADR 0079).
     Two holes are measured between their axis lines where they share a wall,
     and holes on one axis line or in different walls have no web (ADR 0086,
-    :func:`_web_gap`).
+    :func:`_web_gap`). Only pairs close enough to violate are tested
+    (:func:`_web_candidates`); the violations are those of testing every
+    pair, in the same order.
     """
 
     relevant = [feature for feature in features if feature.get("kind") in _EDGE_KINDS]
-    # Filled on first use, so a feature that is never paired (unsourced, or
-    # alone on its object) is never validated, as before ADR 0086.
-    ends: dict[int, _WebEnd] = {}
-
-    def end_of(position: int) -> _WebEnd:
-        if position not in ends:
-            feature = relevant[position]
-            thickness = _stated_thickness(check, _owning_object(index, feature))
-            ends[position] = _WebEnd(feature, countersinks, thickness)
-        return ends[position]
-
-    violations = []
-    for i in range(len(relevant)):
-        feature_a = relevant[i]
-        source = feature_a.get("source_object")
-        # Only pair features that share a named owning object; two unsourced
-        # features (None == None) are not necessarily on the same part.
-        if source is None:
+    found: list[tuple[int, int, dict[str, Any]]] = []
+    for members in _groups_by_source(relevant):
+        # A feature alone on its object is never paired, so never validated.
+        if len(members) < 2:
             continue
-        # One owning object per outer feature, so its limit is resolved once.
-        limit: float | None = None
-        limit_resolved = False
-        for j in range(i + 1, len(relevant)):
-            feature_b = relevant[j]
-            if source != feature_b.get("source_object"):
-                continue
-            end_a, end_b = end_of(i), end_of(j)
-            if end_a.center is None or end_b.center is None:
-                continue
-            if not limit_resolved:
-                limit = _limit(rule, _resolve_thickness(check, _owning_object(index, feature_a)))
-                limit_resolved = True
+        owner = _owning_object(index, relevant[members[0]])
+        thickness = _stated_thickness(check, owner)
+        ends = {position: _WebEnd(relevant[position], countersinks, thickness) for position in members}
+        centered = [position for position in members if ends[position].center is not None]
+        if len(centered) < 2:
+            continue
+        limit = _limit(rule, _resolve_thickness(check, owner))
+        if limit is None:
+            continue
+        for i, j in _web_candidates(centered, ends, limit):
+            end_a, end_b = ends[i], ends[j]
             gap = _web_gap(end_a, end_b)
-            if gap is None or limit is None:
-                continue
-            if gap < limit:
-                ids = [feature_a["id"], feature_b["id"]]
-                violations.append(_violation(rule["rule"], ids, gap, limit, [end_a.note, end_b.note]))
-    return violations
+            if gap is not None and gap < limit:
+                ids = [relevant[i]["id"], relevant[j]["id"]]
+                found.append((i, j, _violation(rule["rule"], ids, gap, limit, [end_a.note, end_b.note])))
+    # Groups interleave in the feature list; the full scan reported in (i, j) order.
+    found.sort(key=lambda entry: entry[:2])
+    return [violation for _, _, violation in found]
 
 
 def _bend_position(feature: dict[str, Any]) -> float | None:
