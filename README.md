@@ -38,17 +38,17 @@ stable.
   test `@pytest.mark.kernel` (or the file with `pytestmark`) when it does.
 - Each logical unit of work is gated by three checks, all of which must
   pass: the fast suite, `ruff check src tests`, and `python3 -m mypy`.
-- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 1,830
-  tests, 66 s on fjord.
+- Fast suite: `python3 -m pytest -m "not kernel" --block-kernel`. 1,900
+  tests, 67 s on fjord.
   `--block-kernel` makes build123d and OCP unimportable in the test process
   and every subprocess it spawns, so an unmarked kernel test fails instead of
   passing or skipping. Kernel-marked files that cannot import show as skips.
-  Without the flag the same tests take about as long (70 s against 66 s on
+  Without the flag the same tests take a little longer (75 s against 67 s on
   fjord), because a run of plain dict geometry does not import build123d
   (ADR 0077); keep the flag in the gate because it proves the marking.
 - Extended suite (gate before merge, and before a commit that changes kernel
-  behavior): `python3 -m pytest`. 2,416 tests (1,830 fast + 586 `kernel`),
-  8.5 minutes on an otherwise idle fjord.
+  behavior): `python3 -m pytest`. 2,487 tests (1,900 fast + 587 `kernel`),
+  9 minutes on an otherwise idle fjord.
 - Lint: `ruff check src tests` (clean). Defect rules only (pyflakes, bugbear,
   and the pycodestyle import/statement/syntax/escape classes); no formatter
   and no import sorting.

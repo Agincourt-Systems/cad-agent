@@ -275,6 +275,15 @@ CLI is the agent-facing interface. Those tests exercise:
   and steps of neighbouring counterbores, on records and on a real channel
   and plate; ten kinds of pair without a span or parallel axes keep the
   center distance; only a through hole gains `length`.
+- Span from a stated thickness and the pair index (ADR 0086 addendum 1,
+  `tests/test_dfm_min_web_thickness_span.py`,
+  `tests/test_dfm_min_web_pair_index.py`): a published through hole takes
+  the check's or the sheet's thickness on either face or at mid-depth; the
+  bounding-box thickness, an unusable sheet thickness, and holes the rule
+  does not cover are pinned; a real bracket reports the true web. The
+  indexed rule equals a copy of the pairwise rule on 40 random cases, at
+  cell boundaries, with coordinates too large for a grid, and with
+  unhashable sources; 1,600 holes test under 3 % of their pairs.
 - Dict center of mass (ADR 0087, `tests/test_dict_center_of_mass.py`): the
   point moves with the box for every placement form and for a synthetic
   mate, through `cadx run` to the assembly center of mass; an unplaced dict
@@ -318,9 +327,9 @@ Known gaps:
   by id (ADR 0080 addenda), so the renumber-and-move case is still misread
   there.
 - Dict geometry is translated only; a rotation is an error (ADR 0085).
-- `min_web` measures a hole with no recorded axial span (an authored hole
-  that detection did not confirm) between centers, and is quadratic in the
-  holes of one object (LOG 2026-12-03).
+- `min_web` measures a hole with no recorded axial span and no stated
+  thickness between centers, compares flat-frame and folded-frame holes on
+  a folded sheet part, and slows down with deep holes (LOG 2026-12-03).
 - A hole whose closing face is a B-spline or a general surface of revolution
   is judged by the end probes alone (LOG 2026-12-02).
 

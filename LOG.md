@@ -1419,3 +1419,82 @@ of scope, not fixed (proposals):
 5. A mapping placement on a real shape is an error (ADR 0081), while a
    mapping mate frame on a real shape is now applied (ADR 0088). The two
    forms could mean the same thing.
+
+## 2026-12-03 — `min_web`: span from a stated thickness, and a pair index
+
+The user asked for proposals 1 and 2 of the entry above.
+
+| Proposal | Branch | Result |
+|---|---|---|
+| 2 | `claude/adr-0086-span-from-thickness` (ADR 0086, addendum 1) | A through hole with no `length` takes the stated material thickness as its axial span: the check's `thickness`, else the object's sheet metadata. `min_web` then measures it between axis lines where it shares a wall. The bounding-box thickness is never used for this. |
+| 1 | `claude/fix-min-web-pair-index` | `min_web` tests only pairs whose centers are close enough to violate, found through a grid (`dfm._web_candidates`). The violations and their order are those of testing every pair. |
+
+Notes on the work:
+
+- **The example in proposal 2 was wrong.** It named a sheet-metal hole
+  authored in the flat frame. A real bracket shows two cases, and the span
+  is the problem in neither. Where the flat and folded frames agree on the
+  base flange (`center_width=True`), detection confirms the authored holes,
+  they gain `length`, and ADR 0086 already reported the 4.0 mm web to a
+  counterbore. Where the frames differ (the default: the folded solid's
+  width runs from `-width` to 0, the flat pattern's from `-width / 2`; and
+  every flange past a bend), an authored hole and a detected bore are
+  compared across two frames and no formula gives a meaningful web. That is
+  the known limit `exclude_detected: true` exists for (ADR 0051). The
+  addendum therefore changes dict-geometry designs, publications that
+  detection did not confirm, and records from an older cadx.
+- **The index bound.** A violating pair measured between centers has
+  centers closer than `limit + 2R` (`R`: the largest half extent on the
+  object). One measured between axis lines has an offset below that and an
+  along-axis distance below `2H` (`H`: the largest reach); the two axes may
+  differ by the parallel tolerance, which adds at most 1.42 % of the
+  distance. So the centers are closer than `(limit + 2R + 2H) / 0.9858`,
+  and a grid of cells that wide holds every candidate in adjacent cells.
+  An object with fewer than 32 holes and slots, a cutoff that is not finite,
+  or coordinates beyond 2^40 cells takes the full scan.
+- **Independent fuzz.** The indexed rule against a copy of the pairwise
+  rule on 2,000 random cases beyond the 40 in the suite (33 to 250 features
+  on two objects, limits from -11 to 80 mm, stated thicknesses to 60 mm,
+  tilted and missing axes, slots, missing centers and spans): 895,906
+  violations compared, no difference in content or order.
+- **Cost**, best of three, holes on a 10 mm grid on one object:
+
+  | Holes | Hole length | Before | After |
+  |---|---|---|---|
+  | 484 | 10 mm | 0.52 s | 0.025 s |
+  | 2,025 | 10 mm | 9.1 s | 0.11 s |
+  | 8,100 | 10 mm | not run | 0.46 s |
+  | 20,164 | 10 mm | not run | 1.17 s |
+  | 2,025 | 100 mm | not run | 3.4 s |
+  | 8,100 | 100 mm | not run | 16.0 s |
+
+  The rule is linear in the holes of a plate. Deep holes widen the cutoff
+  (a reach of 50 mm makes the cells 107 mm wide), so a thick block with
+  thousands of holes is still slow.
+
+Behavior changes a user will see:
+
+- A `min_web` check that states `thickness`, or runs on a sheet-metal
+  part, measures a published through hole that has an `axis` and no
+  `length` between axis lines. It can report a smaller web than before, and
+  no web for holes more than twice the thickness apart along their axis.
+- When several features of one object are malformed, or a feature is
+  malformed and the rule's limit cannot be resolved, the error may name a
+  different one than before. Every malformed center or axis still fails
+  the check.
+
+Gate on the final source commit `0b37f09`: `2487 passed in 533.45s` (extended
+suite); fast suite `1900 passed, 27 skipped, 376 deselected in 66.78s`
+blocked and `1900 passed, 587 deselected in 75.41s` unblocked; `ruff check
+src tests` and `python3 -m mypy` (29 source files) clean.
+
+Found during this work, out of scope, not fixed (proposals):
+
+1. On a folded sheet-metal part, `min_web` compares authored holes in the
+   flat frame with detected holes in the folded frame. Without
+   `center_width=True` the two frames disagree even on the base flange. A
+   check could skip such pairs, or the inspector could mark a detected
+   feature on a sheet part with its frame.
+2. `min_web` on deep holes: the grid cutoff grows with the largest reach on
+   the object. Indexing each hole by the cells its axis passes through
+   would keep the cells near `limit + 2R`.
